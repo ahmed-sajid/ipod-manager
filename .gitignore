@@ -1,0 +1,12 @@
+node_modules/
+out/
+dist/
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+
+# Generated from build/make-icon.py -- but committed anyway so a clean clone
+# can build an installer without Python. See build/make-icon.py to regenerate.
+!build/icon.ico
+!build/icon.png
