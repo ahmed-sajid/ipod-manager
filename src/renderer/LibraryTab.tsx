@@ -184,12 +184,14 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
   const deferredSearch = useDeferredValue(search);
 
   const visible = useMemo(() => {
+    // A random pick takes over the table: it IS the result view. Showing the
+    // picks in a separate preview list duplicated the table and stole the
+    // space the table needed.
+    const base = randPicked ?? constrained;
     const q = deferredSearch.trim().toLowerCase();
     const searched = q
-      ? constrained.filter((s) =>
-          [s.title, s.artist, s.album].some((v) => v?.toLowerCase().includes(q)),
-        )
-      : constrained;
+      ? base.filter((s) => [s.title, s.artist, s.album].some((v) => v?.toLowerCase().includes(q)))
+      : base;
     const dir = sortAsc ? 1 : -1;
     return [...searched].sort((a, b) => {
       const av = a[sortKey];
@@ -200,7 +202,7 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
       if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
       return String(av).localeCompare(String(bv), undefined, { sensitivity: 'base' }) * dir;
     });
-  }, [constrained, deferredSearch, sortKey, sortAsc]);
+  }, [constrained, randPicked, deferredSearch, sortKey, sortAsc]);
 
   /**
    * Windowing state.
@@ -327,15 +329,26 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
     }
   };
 
+  /** null while the field is empty or junk -- Pick stays disabled rather than
+   *  silently picking zero songs. */
+  const randTarget = useMemo(() => {
+    const n = parseInt(randAmount, 10);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return randMode === 'songs' ? { maxSongs: n } : { maxBytes: n * 1024 * 1024 };
+  }, [randAmount, randMode]);
+
   const rollRandom = () => {
-    const target =
-      randMode === 'songs'
-        ? { maxSongs: parseInt(randAmount, 10) || 0 }
-        : { maxBytes: (parseInt(randAmount, 10) || 0) * 1024 * 1024 };
-    setRandPicked(randomPick(constrained, target));
+    if (!randTarget) return;
+    setRandPicked(randomPick(constrained, randTarget));
+    setSelected(new Set());
   };
 
   const randBytes = randPicked?.reduce((a, s) => a + s.sizeBytes, 0) ?? 0;
+
+  // A pick is drawn from the current filters; changing them makes it stale.
+  useEffect(() => {
+    setRandPicked(null);
+  }, [artists, albums, genres, yearMin, yearMax]);
 
   const putRandomOnIpod = async () => {
     if (!randPicked?.length) return;
@@ -492,67 +505,54 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
 
       {randOpen && (
         <div className="rand-panel">
-          <div className="rand-controls">
-            <label className="rand-target">
-              Pick
-              <input
-                type="number"
-                inputMode="numeric"
-                value={randAmount}
-                onChange={(e) => setRandAmount(e.target.value)}
-                aria-label="How many"
-              />
-              <select
-                value={randMode}
-                onChange={(e) => setRandMode(e.target.value as 'songs' | 'mb')}
-                aria-label="Songs or megabytes"
-              >
-                <option value="songs">songs</option>
-                <option value="mb">MB</option>
-              </select>
-              <span className="muted">
-                from {constrained.length.toLocaleString()} matching
-              </span>
-            </label>
-            <button className="primary" onClick={rollRandom}>
-              {randPicked ? 'Shuffle again' : 'Pick'}
-            </button>
-          </div>
+          <label className="rand-target">
+            Pick
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              value={randAmount}
+              onChange={(e) => setRandAmount(e.target.value)}
+              aria-label="How many"
+            />
+            <select
+              value={randMode}
+              onChange={(e) => setRandMode(e.target.value as 'songs' | 'mb')}
+              aria-label="Songs or megabytes"
+            >
+              <option value="songs">songs</option>
+              <option value="mb">MB</option>
+            </select>
+          </label>
+          <button className="primary" onClick={rollRandom} disabled={!randTarget}>
+            {randPicked ? 'Shuffle again' : 'Pick'}
+          </button>
+
           {randPicked && (
             <>
-              <p className="muted rand-summary">
-                {randPicked.length} songs · {fmtSize(randBytes)}
-                {deviceReady && ` · iPod has ${fmtSize(freeBytes)} free now`}
-              </p>
-              <ul className="rand-list">
-                {randPicked.slice(0, 8).map((s) => (
-                  <li key={s.path}>
-                    <span className="rand-item">
-                      {s.artist ? `${s.artist} — ` : ''}
-                      {s.title}
-                    </span>
-                  </li>
-                ))}
-                {randPicked.length > 8 && (
-                  <li className="muted">…and {randPicked.length - 8} more</li>
+              <span className="rand-result">
+                {fmtSize(randBytes)}
+                {deviceReady && randBytes > freeBytes && (
+                  <strong className="over"> · {fmtSize(randBytes - freeBytes)} too big</strong>
                 )}
-              </ul>
-              <div className="rand-actions">
-                <button className="primary" onClick={putRandomOnIpod} disabled={!deviceReady || busy}>
-                  Put on iPod
-                </button>
-                <span className="muted">replaces what's on it</span>
-                <span className="rand-spacer" />
-                <input
-                  className="rand-name"
-                  placeholder="Snapshot name…"
-                  value={snapName}
-                  onChange={(e) => setSnapName(e.target.value)}
-                />
-                <button onClick={saveRandomAsSnapshot} disabled={!snapName.trim()}>
-                  Save as snapshot
-                </button>
-              </div>
+              </span>
+              <button className="ghost" onClick={() => setRandPicked(null)}>
+                Show all
+              </button>
+              <span className="rand-spacer" />
+              <input
+                className="rand-name"
+                placeholder="Snapshot name…"
+                value={snapName}
+                onChange={(e) => setSnapName(e.target.value)}
+                aria-label="Snapshot name"
+              />
+              <button onClick={saveRandomAsSnapshot} disabled={!snapName.trim()}>
+                Save
+              </button>
+              <button className="primary" onClick={putRandomOnIpod} disabled={!deviceReady || busy}>
+                Put on iPod
+              </button>
             </>
           )}
         </div>
@@ -616,8 +616,12 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
       </div>
 
       <div className="lib-footer">
+        {/* One owner for "what is this table showing" -- the panel and a
+            separate banner used to say it too, three times over. */}
         <span className="muted">
-          {visible.length.toLocaleString()} of {songs.length.toLocaleString()} songs
+          {randPicked
+            ? `${visible.length.toLocaleString()} picked at random from ${constrained.length.toLocaleString()}`
+            : `${visible.length.toLocaleString()} of ${songs.length.toLocaleString()} songs`}
           {selected.size > 0 && ` · ${selected.size} selected (${fmtSize(selectedBytes)})`}
         </span>
         <button
