@@ -5,10 +5,17 @@
  * The filters double as the randomizer's constraints: narrow the table to
  * "Pop, 2010-2015", and "Surprise me" draws from exactly what you're looking
  * at. One mental model instead of two.
+ *
+ * LAYOUT CONTRACT: this pane is a flex column inside a shell that never
+ * scrolls. Exactly one thing here scrolls -- the table body. Every control in
+ * the toolbar has a bounded width, because the previous version used native
+ * <select>s that sized to their widest option and dragged the whole window
+ * into horizontal scroll.
  */
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { UIFacets, UILocalSong } from '../preload';
 import { filterPool, randomPick } from '../main/library/randomize';
+import FacetFilter from './FacetFilter';
 
 const fmtSize = (b: number) =>
   b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
@@ -20,10 +27,10 @@ type SortKey = 'title' | 'artist' | 'album' | 'year' | 'durationSec' | 'sizeByte
 /**
  * Fixed row height so the table can be windowed: with thousands of songs,
  * rendering every row made each keystroke and checkbox re-render the whole
- * DOM. Only the ~40 rows near the viewport exist at any moment; spacer rows
- * keep the scrollbar honest.
+ * DOM. Only the rows near the viewport exist at any moment; spacer rows keep
+ * the scrollbar honest.
  */
-const ROW_H = 33;
+const ROW_H = 32;
 
 const Row = memo(function Row({
   s,
@@ -36,7 +43,7 @@ const Row = memo(function Row({
 }) {
   return (
     <tr className={sel ? 'sel' : ''} onClick={() => onToggle(s.path)} style={{ height: ROW_H }}>
-      <td className="check">
+      <td className="c-check">
         <input
           type="checkbox"
           checked={sel}
@@ -45,13 +52,19 @@ const Row = memo(function Row({
           aria-label={`Select ${s.title}`}
         />
       </td>
-      <td className="tt">{s.title}</td>
-      <td>{s.artist ?? '—'}</td>
-      <td>{s.album ?? '—'}</td>
-      <td>{s.year ?? '—'}</td>
-      <td className="num">{fmtTime(s.durationSec)}</td>
-      <td className="num">{fmtSize(s.sizeBytes)}</td>
-      <td className="ondev">{s.onDevice ? '✓' : ''}</td>
+      <td className="c-title" title={s.title}>
+        {s.title}
+      </td>
+      <td className="c-artist" title={s.artist}>
+        {s.artist ?? '—'}
+      </td>
+      <td className="c-album" title={s.album}>
+        {s.album ?? '—'}
+      </td>
+      <td className="c-year">{s.year ?? '—'}</td>
+      <td className="c-time">{fmtTime(s.durationSec)}</td>
+      <td className="c-size">{fmtSize(s.sizeBytes)}</td>
+      <td className="c-ondev">{s.onDevice ? <span title="Already on your iPod">✓</span> : ''}</td>
     </tr>
   );
 });
@@ -100,8 +113,6 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
     setEnrichMode(lib.enrichMode);
   }, []);
 
-  // Refresh whenever the tab becomes visible: cheap (all cached in main), and
-  // it picks up device changes and a key set in Settings without a rescan.
   useEffect(() => {
     if (active) load();
   }, [active, load]);
@@ -143,8 +154,20 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
     }
   };
 
-  // The constraint pool: filters applied, before search (search is for finding
-  // things by eye; constraints are about what KIND of music).
+  /** How many songs carry each facet value -- shown in the filter popovers so
+   *  you can see a filter's weight before applying it. */
+  const counts = useMemo(() => {
+    const artist = new Map<string, number>();
+    const album = new Map<string, number>();
+    const genre = new Map<string, number>();
+    for (const s of songs) {
+      if (s.artist) artist.set(s.artist, (artist.get(s.artist) ?? 0) + 1);
+      if (s.album) album.set(s.album, (album.get(s.album) ?? 0) + 1);
+      if (s.genre) genre.set(s.genre, (genre.get(s.genre) ?? 0) + 1);
+    }
+    return { artist, album, genre };
+  }, [songs]);
+
   const constrained = useMemo(
     () =>
       filterPool(songs, {
@@ -179,73 +202,99 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
     });
   }, [constrained, deferredSearch, sortKey, sortAsc]);
 
-  // Windowing state: which slice of `visible` actually exists in the DOM.
-  const wrapRef = useRef<HTMLDivElement>(null);
+  /**
+   * Windowing state.
+   *
+   * The scroll box and header are held as STATE, not refs, so the measuring
+   * effects run when those nodes actually appear. A ref + [active] effect
+   * silently never attached: on first render `sources` is empty and this
+   * component early-returns the "where's your music" screen, so the table
+   * didn't exist yet -- and the effect never re-ran once it did. `viewH` sat
+   * on its default forever and the windower rendered rows into the footer.
+   */
+  const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
+  const [headEl, setHeadEl] = useState<HTMLTableSectionElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
-  const [viewH, setViewH] = useState(600);
+  const [viewH, setViewH] = useState(0);
+  /** The sticky header eats the top of the scroll box; rows only get what's left. */
+  const [headH, setHeadH] = useState(0);
   const rafPending = useRef(false);
   const onScroll = () => {
     if (rafPending.current) return;
     rafPending.current = true;
     requestAnimationFrame(() => {
       rafPending.current = false;
-      const el = wrapRef.current;
-      if (el) {
-        setScrollTop(el.scrollTop);
-        setViewH(el.clientHeight);
-      }
+      if (wrapEl) setScrollTop(wrapEl.scrollTop);
     });
   };
-  const start = Math.max(0, Math.floor(scrollTop / ROW_H) - 8);
-  const end = Math.min(visible.length, start + Math.ceil(viewH / ROW_H) + 16);
+
+  /** Track the scroll box's height for real -- including across window resizes. */
+  useEffect(() => {
+    if (!wrapEl) return;
+    setViewH(wrapEl.clientHeight);
+    const ro = new ResizeObserver(([entry]) => setViewH(entry.contentRect.height));
+    ro.observe(wrapEl);
+    return () => ro.disconnect();
+  }, [wrapEl]);
+
+  useEffect(() => {
+    if (!headEl) return;
+    setHeadH(headEl.offsetHeight);
+    const ro = new ResizeObserver(() => setHeadH(headEl.offsetHeight));
+    ro.observe(headEl);
+    return () => ro.disconnect();
+  }, [headEl]);
+
+  /**
+   * Which rows exist in the DOM.
+   *
+   * Two rules, both learned from the viewport battery:
+   *
+   * 1. Subtract the sticky header. `viewH` is the whole scroll box, but rows
+   *    only get `viewH - headH` of it. Forgetting that rendered one row too
+   *    many at every size.
+   * 2. Never render a row whose midpoint is past the fold. Such a row is
+   *    clipped by the scroll container and sits exactly where the footer is
+   *    painted -- a checkbox nobody can click. Overscan upward only, where
+   *    rows hide under the header and nothing else lives.
+   *
+   * At maximum scroll this still reaches the final row: scrollTop_max +
+   * (viewH - headH) == content height, so `last` lands on visible.length.
+   */
+  const OVERSCAN_UP = 8;
+  const rowsAreaH = Math.max(0, viewH - headH);
+  const first = Math.floor(scrollTop / ROW_H);
+  const last = Math.floor((scrollTop + rowsAreaH) / ROW_H);
+  const start = Math.max(0, first - OVERSCAN_UP);
+  // No floor of "at least one row": if there is genuinely no room, render
+  // nothing rather than a row nobody can see or click.
+  const end = Math.min(visible.length, Math.max(last, first));
   const windowed = visible.slice(start, end);
 
-  const header = (key: SortKey, label: string) => (
+  const header = (key: SortKey, label: string, cls: string) => (
     <th
-      onClick={() => {
-        if (sortKey === key) setSortAsc((v) => !v);
-        else {
-          setSortKey(key);
-          setSortAsc(true);
-        }
-      }}
+      className={cls}
+      aria-sort={sortKey === key ? (sortAsc ? 'ascending' : 'descending') : 'none'}
     >
-      {label}
-      {sortKey === key ? (sortAsc ? ' ▲' : ' ▼') : ''}
+      <button
+        type="button"
+        className="th-btn"
+        onClick={() => {
+          if (sortKey === key) setSortAsc((v) => !v);
+          else {
+            setSortKey(key);
+            setSortAsc(true);
+          }
+        }}
+      >
+        {label}
+        <span className="th-arrow" aria-hidden>
+          {sortKey === key ? (sortAsc ? '▲' : '▼') : ''}
+        </span>
+      </button>
     </th>
   );
 
-  const chip = (list: string[], set: (v: string[]) => void, value: string) => (
-    <span key={value} className="chip">
-      {value}
-      <button aria-label={`Remove ${value}`} onClick={() => set(list.filter((x) => x !== value))}>
-        ×
-      </button>
-    </span>
-  );
-
-  const facetPicker = (
-    label: string,
-    options: string[],
-    picked: string[],
-    set: (v: string[]) => void,
-  ) => (
-    <select
-      value=""
-      onChange={(e) => {
-        if (e.target.value && !picked.includes(e.target.value)) set([...picked, e.target.value]);
-      }}
-    >
-      <option value="">{label}</option>
-      {options.map((o) => (
-        <option key={o} value={o}>
-          {o}
-        </option>
-      ))}
-    </select>
-  );
-
-  // Stable identity so memoized rows don't re-render on unrelated changes.
   const toggle = useCallback(
     (p: string) =>
       setSelected((s) => {
@@ -256,7 +305,10 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
     [],
   );
 
-  const selectedSongs = visible.filter((s) => selected.has(s.path));
+  const selectedSongs = useMemo(
+    () => visible.filter((s) => selected.has(s.path)),
+    [visible, selected],
+  );
   const selectedBytes = selectedSongs.reduce((a, s) => a + s.sizeBytes, 0);
 
   const addSelected = async () => {
@@ -287,7 +339,8 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
 
   const putRandomOnIpod = async () => {
     if (!randPicked?.length) return;
-    if (!window.confirm(`Replace everything on the iPod with these ${randPicked.length} songs?`)) return;
+    if (!window.confirm(`Replace everything on the iPod with these ${randPicked.length} songs?`))
+      return;
     setBusy(true);
     try {
       const r = await window.ipod.replaceWith(randPicked.map((s) => s.path));
@@ -305,18 +358,30 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
 
   const saveRandomAsSnapshot = async () => {
     if (!randPicked?.length || !snapName.trim()) return;
-    await window.ipod.saveSnapshotFromPaths(snapName.trim(), randPicked.map((s) => s.path));
+    await window.ipod.saveSnapshotFromPaths(
+      snapName.trim(),
+      randPicked.map((s) => s.path),
+    );
     setNotice(`Saved "${snapName.trim()}" — apply it any time from the Snapshots tab.`);
     setSnapName('');
   };
 
+  const activeFilters = artists.length + albums.length + genres.length + (yearMin ? 1 : 0) + (yearMax ? 1 : 0);
+  const clearFilters = () => {
+    setArtists([]);
+    setAlbums([]);
+    setGenres([]);
+    setYearMin('');
+    setYearMax('');
+  };
+
   if (!sources.length) {
     return (
-      <div className="center grow">
+      <div className="center">
         <h1>Where's your music?</h1>
-        <p className="muted detail">
-          Point the app at the folders where your songs live — Downloads, Music, wherever. It
-          reads them in place; nothing is moved or copied.
+        <p className="muted measure">
+          Point the app at the folders where your songs live — Downloads, Music, wherever. It reads
+          them in place; nothing is moved or copied.
         </p>
         <button className="primary" onClick={addFolder}>
           Add a music folder
@@ -328,20 +393,24 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
   return (
     <div className="library">
       <div className="lib-toolbar">
-        <div className="chips">
+        <div className="lib-sources">
           {sources.map((f) => (
-            <span key={f} className="chip folder" title={f}>
-              {f.split(/[\\/]/).pop()}
-              <button aria-label={`Remove ${f}`} onClick={() => removeFolder(f)}>
+            <span key={f} className="chip" title={f}>
+              <span className="chip-text">{f.split(/[\\/]/).pop()}</span>
+              <button aria-label={`Stop using ${f}`} onClick={() => removeFolder(f)}>
                 ×
               </button>
             </span>
           ))}
-          <button className="small" onClick={addFolder}>+ folder</button>
-          <button className="small" onClick={rescan} disabled={busy}>Rescan</button>
+          <button className="ghost" onClick={addFolder}>
+            + Folder
+          </button>
+          <button className="ghost" onClick={rescan} disabled={busy}>
+            Rescan
+          </button>
           {enrichable > 0 && (
             <button
-              className="small"
+              className="ghost"
               onClick={enrich}
               disabled={busy}
               title={
@@ -350,84 +419,137 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
                   : 'Look up release years via MusicBrainz (about one song per second). Set a DeepSeek key in Settings for a full, fast sweep.'
               }
             >
-              {enrichMode === 'deepseek'
-                ? `Fill in missing info (${enrichable})`
-                : `Find missing years (${enrichable})`}
+              {enrichMode === 'deepseek' ? 'Fill in missing info' : 'Find missing years'}
+              <span className="badge">{enrichable}</span>
             </button>
           )}
         </div>
-        <div className="filters">
+
+        <div className="lib-filters">
           <input
             type="search"
-            placeholder="Search…"
+            className="lib-search"
+            placeholder="Search title, artist, album…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          {facetPicker('Artist…', facets.artists, artists, setArtists)}
-          {facetPicker('Album…', facets.albums, albums, setAlbums)}
-          {facetPicker('Genre…', facets.genres, genres, setGenres)}
-          <input className="year" type="number" placeholder="from" value={yearMin}
-            onChange={(e) => setYearMin(e.target.value)} />
-          <input className="year" type="number" placeholder="to" value={yearMax}
-            onChange={(e) => setYearMax(e.target.value)} />
-          <button className="small" onClick={() => setRandOpen((v) => !v)}>
-            🎲 Surprise me
+          <FacetFilter
+            label="Artist"
+            options={facets.artists}
+            selected={artists}
+            onChange={setArtists}
+            counts={counts.artist}
+          />
+          <FacetFilter
+            label="Album"
+            options={facets.albums}
+            selected={albums}
+            onChange={setAlbums}
+            counts={counts.album}
+          />
+          <FacetFilter
+            label="Genre"
+            options={facets.genres}
+            selected={genres}
+            onChange={setGenres}
+            counts={counts.genre}
+          />
+          <div className="year-range">
+            <input
+              type="number"
+              inputMode="numeric"
+              placeholder="Year"
+              aria-label="Year from"
+              value={yearMin}
+              onChange={(e) => setYearMin(e.target.value)}
+            />
+            <span className="muted" aria-hidden>
+              –
+            </span>
+            <input
+              type="number"
+              inputMode="numeric"
+              placeholder="Year"
+              aria-label="Year to"
+              value={yearMax}
+              onChange={(e) => setYearMax(e.target.value)}
+            />
+          </div>
+          {activeFilters > 0 && (
+            <button className="ghost" onClick={clearFilters}>
+              Clear filters
+            </button>
+          )}
+          <button
+            className={randOpen ? 'ghost active rand-toggle' : 'ghost rand-toggle'}
+            onClick={() => setRandOpen((v) => !v)}
+            aria-expanded={randOpen}
+          >
+            Surprise me
           </button>
         </div>
-        {(artists.length || albums.length || genres.length) > 0 && (
-          <div className="chips">
-            {artists.map((a) => chip(artists, setArtists, a))}
-            {albums.map((a) => chip(albums, setAlbums, a))}
-            {genres.map((g) => chip(genres, setGenres, g))}
-          </div>
-        )}
       </div>
 
       {randOpen && (
         <div className="rand-panel">
           <div className="rand-controls">
-            <span>
-              Pick{' '}
+            <label className="rand-target">
+              Pick
               <input
-                className="year"
                 type="number"
+                inputMode="numeric"
                 value={randAmount}
                 onChange={(e) => setRandAmount(e.target.value)}
-              />{' '}
-              <select value={randMode} onChange={(e) => setRandMode(e.target.value as 'songs' | 'mb')}>
+                aria-label="How many"
+              />
+              <select
+                value={randMode}
+                onChange={(e) => setRandMode(e.target.value as 'songs' | 'mb')}
+                aria-label="Songs or megabytes"
+              >
                 <option value="songs">songs</option>
                 <option value="mb">MB</option>
-              </select>{' '}
-              at random from the {constrained.length} songs matching your filters.
-            </span>
-            <button className="primary small" onClick={rollRandom}>
+              </select>
+              <span className="muted">
+                from {constrained.length.toLocaleString()} matching
+              </span>
+            </label>
+            <button className="primary" onClick={rollRandom}>
               {randPicked ? 'Shuffle again' : 'Pick'}
             </button>
           </div>
           {randPicked && (
             <>
-              <p className="muted">
+              <p className="muted rand-summary">
                 {randPicked.length} songs · {fmtSize(randBytes)}
-                {deviceReady && randBytes > 0 && ` (iPod has ${fmtSize(freeBytes)} free now, more after replacing)`}
+                {deviceReady && ` · iPod has ${fmtSize(freeBytes)} free now`}
               </p>
               <ul className="rand-list">
-                {randPicked.slice(0, 12).map((s) => (
+                {randPicked.slice(0, 8).map((s) => (
                   <li key={s.path}>
-                    {s.artist ? `${s.artist} — ` : ''}{s.title}
+                    <span className="rand-item">
+                      {s.artist ? `${s.artist} — ` : ''}
+                      {s.title}
+                    </span>
                   </li>
                 ))}
-                {randPicked.length > 12 && <li className="muted">…and {randPicked.length - 12} more</li>}
+                {randPicked.length > 8 && (
+                  <li className="muted">…and {randPicked.length - 8} more</li>
+                )}
               </ul>
               <div className="rand-actions">
-                <button className="primary small" onClick={putRandomOnIpod} disabled={!deviceReady || busy}>
-                  Put on iPod (replaces contents)
+                <button className="primary" onClick={putRandomOnIpod} disabled={!deviceReady || busy}>
+                  Put on iPod
                 </button>
+                <span className="muted">replaces what's on it</span>
+                <span className="rand-spacer" />
                 <input
+                  className="rand-name"
                   placeholder="Snapshot name…"
                   value={snapName}
                   onChange={(e) => setSnapName(e.target.value)}
                 />
-                <button className="small" onClick={saveRandomAsSnapshot} disabled={!snapName.trim()}>
+                <button onClick={saveRandomAsSnapshot} disabled={!snapName.trim()}>
                   Save as snapshot
                 </button>
               </div>
@@ -442,27 +564,29 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
         </div>
       )}
 
-      <div className="lib-tablewrap" ref={wrapRef} onScroll={onScroll}>
+      <div className="lib-tablewrap" ref={setWrapEl} onScroll={onScroll}>
         <table className="lib-table">
-          <thead>
+          <thead ref={setHeadEl}>
             <tr>
-              <th className="check">
+              <th className="c-check">
                 <input
                   type="checkbox"
                   checked={visible.length > 0 && visible.every((s) => selected.has(s.path))}
                   onChange={(e) =>
                     setSelected(e.target.checked ? new Set(visible.map((s) => s.path)) : new Set())
                   }
-                  aria-label="Select all"
+                  aria-label="Select all shown"
                 />
               </th>
-              {header('title', 'Title')}
-              {header('artist', 'Artist')}
-              {header('album', 'Album')}
-              {header('year', 'Year')}
-              {header('durationSec', 'Time')}
-              {header('sizeBytes', 'Size')}
-              <th>On iPod</th>
+              {header('title', 'Title', 'c-title')}
+              {header('artist', 'Artist', 'c-artist')}
+              {header('album', 'Album', 'c-album')}
+              {header('year', 'Year', 'c-year')}
+              {header('durationSec', 'Time', 'c-time')}
+              {header('sizeBytes', 'Size', 'c-size')}
+              <th className="c-ondev" title="Already on your iPod">
+                On iPod
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -475,12 +599,25 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
             )}
           </tbody>
         </table>
-        {visible.length === 0 && <p className="center muted">No songs match.</p>}
+        {visible.length === 0 && (
+          <div className="lib-empty">
+            <p className="muted">
+              {songs.length === 0
+                ? 'No songs found in your folders yet.'
+                : 'No songs match these filters.'}
+            </p>
+            {activeFilters > 0 && (
+              <button className="ghost" onClick={clearFilters}>
+                Clear filters
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="lib-footer">
         <span className="muted">
-          {visible.length} of {songs.length} songs
+          {visible.length.toLocaleString()} of {songs.length.toLocaleString()} songs
           {selected.size > 0 && ` · ${selected.size} selected (${fmtSize(selectedBytes)})`}
         </span>
         <button
@@ -489,7 +626,7 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
           disabled={!deviceReady || busy || selected.size === 0}
           title={deviceReady ? '' : 'Plug in your iPod first'}
         >
-          Add {selected.size || ''} to iPod
+          Add to iPod{selected.size > 0 ? ` (${selected.size})` : ''}
         </button>
       </div>
     </div>

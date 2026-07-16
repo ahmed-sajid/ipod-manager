@@ -1,44 +1,164 @@
+/* =============================================================================
+   iPod Manager — visual system
+
+   TYPE: this is an OPERATIONAL TOOL, not a marketing page. Dense, left-aligned,
+   data-first, pointer-first. So: small controls (28-32px, deliberate — below
+   the 44px touch standard because this is a desktop app driven by a mouse),
+   no centered hero screens except genuine empty states, no display type.
+
+   Identity is inherited from the app icon (blue click wheel) and kept:
+     accent  #2563eb / #3b82f6 dark — one accent, nothing else competes
+     type    system-ui only — an app should wear the OS's voice, not a webfont
+     scale   12 / 13 / 15 / 19px, two weights (400/600), three text colours
+     space   4px base: 4 8 12 16 20 24
+     radius  exactly two: 6px controls, 10px surfaces
+     shape   ONE family per control role — every button is a rounded rect;
+             chips are the only pills and are never used as buttons
+
+   LAYOUT CONTRACT (the bug this rewrite exists to kill):
+   The shell NEVER scrolls. `.app` is a fixed-height flex column with
+   overflow:hidden, and exactly one descendant per screen scrolls. Previously
+   `height:100vh` with no containment let a too-wide table and content-sized
+   <select>s push the whole window into BOTH axes of scroll — four scrollbars
+   at once. Any new scrollbar outside a designated scroller is a bug.
+   ========================================================================== */
+
 :root {
   --bg: #ffffff;
-  --fg: #1a1a1a;
-  --muted: #6b7280;
-  --line: #e5e7eb;
+  --surface: #f7f7f8;
+  --fg: #18181b;
+  --fg-2: #52525b;
+  --muted: #71717a;
+  --line: #e4e4e7;
+  --line-strong: #d4d4d8;
   --accent: #2563eb;
+  --accent-fg: #ffffff;
   --sel: #eff6ff;
+  --hover: #f4f4f5;
   --warn-bg: #fffbeb;
   --warn-line: #fcd34d;
-  --meter-bg: #f3f4f6;
+  --shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+
+  --r-control: 6px;
+  --r-surface: 10px;
+  --row-h: 32px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #18181b;
+    --bg: #131316;
+    --surface: #1a1a1e;
     --fg: #f4f4f5;
-    --muted: #a1a1aa;
-    --line: #303034;
+    --fg-2: #a1a1aa;
+    --muted: #8b8b93;
+    --line: #2a2a30;
+    --line-strong: #3f3f46;
     --accent: #3b82f6;
-    --sel: #1e293b;
-    --warn-bg: #292417;
+    --accent-fg: #ffffff;
+    --sel: #17233b;
+    --hover: #202027;
+    --warn-bg: #2a2216;
     --warn-line: #a16207;
-    --meter-bg: #27272a;
+    --shadow: 0 4px 20px rgb(0 0 0 / 0.5);
   }
 }
 
 * { box-sizing: border-box; }
 
+html, body { height: 100%; }
+
 body {
   margin: 0;
-  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 400 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
   background: var(--bg);
   color: var(--fg);
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  /* The shell manages its own scrolling; the window must never scroll. */
+  overflow: hidden;
 }
 
-#root, .app { height: 100vh; display: flex; flex-direction: column; }
+#root {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
 
+.app {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden; /* containment: no child may scroll the shell */
+}
+
+h1 { font-size: 19px; font-weight: 600; margin: 0; }
+h2 { font-size: 15px; font-weight: 600; margin: 0; }
+h3 { font-size: 13px; font-weight: 600; margin: 0; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+.measure { max-width: 60ch; text-wrap: pretty; }
+
+/* ---- controls: one shape family, one accent ---- */
+button {
+  font: inherit;
+  font-weight: 500;
+  padding: 6px 12px;
+  min-height: 30px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+button:hover:not(:disabled) { background: var(--hover); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+button.primary:hover:not(:disabled) { filter: brightness(1.1); }
+button.ghost { border-color: transparent; background: transparent; color: var(--fg-2); }
+button.ghost:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
+button.ghost.active { background: var(--sel); color: var(--accent); }
+
+input, select {
+  font: inherit;
+  padding: 5px 8px;
+  min-height: 30px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--fg);
+  min-width: 0; /* never let intrinsic content width push a flex parent wide */
+}
+input[type='checkbox'] { min-height: 0; width: 15px; height: 15px; accent-color: var(--accent); }
+
+/* Focus must be obvious: keyboard users get a real ring, not a hairline. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.badge {
+  background: var(--line);
+  color: var(--fg-2);
+  border-radius: 999px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- centred states (genuine empty/error screens only) ---- */
 .center {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -46,234 +166,74 @@ body {
   gap: 12px;
   text-align: center;
   padding: 24px;
+  overflow-y: auto;
 }
-.center.grow { height: auto; flex: 1; }
+.empty-icon { font-size: 44px; line-height: 1; opacity: 0.2; }
+.empty-icon.wedged, .empty-icon.unsupported { opacity: 0.85; color: var(--accent); }
+.empty-icon.mounting { opacity: 0.4; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 0.2 } 50% { opacity: 0.5 } }
+@media (prefers-reduced-motion: reduce) { .empty-icon.mounting { animation: none } }
+.detail { max-width: 46ch; text-wrap: pretty; }
 
 /* ---- tabs ---- */
 .tabs {
   display: flex;
   gap: 2px;
-  padding: 6px 12px 0;
+  padding: 0 12px;
   border-bottom: 1px solid var(--line);
   flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.tabs::-webkit-scrollbar { display: none; }
 .tabs button {
   border: none;
   background: none;
-  border-bottom: 2px solid transparent;
   border-radius: 0;
-  padding: 8px 14px;
+  border-bottom: 2px solid transparent;
+  padding: 9px 12px;
+  min-height: 38px;
   color: var(--muted);
+  font-weight: 500;
 }
-.tabs button:hover { color: var(--fg); border-color: transparent; }
-.tabs button.active {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
-  font-weight: 600;
-}
+.tabs button:hover { background: none; color: var(--fg); }
+.tabs button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
 
-.ipod-view {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-
-/* Keep-mounted tab panes: hidden ones cost nothing to show again. */
-.tabpane {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
+.tabpane { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .tabpane[hidden] { display: none; }
 
-/* ---- settings tab ---- */
-.settings { padding: 20px 24px; overflow-y: auto; }
-.settings section { margin-bottom: 28px; max-width: 640px; }
-.settings h2 {
-  font-size: 15px;
-  margin: 0 0 10px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--line);
-}
-.settings h3 { font-size: 13px; margin: 0 0 4px; }
-.detail-block { font-size: 13px; margin-bottom: 10px; }
-.key-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.key-row input { flex: 1; min-width: 200px; }
-.key-status { color: var(--muted); font-size: 13px; white-space: nowrap; }
-.key-status.ok { color: var(--accent); }
-.small-note { font-size: 12px; margin-top: 8px; }
-.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-all; }
-
-/* ---- form controls ---- */
-input, select {
-  font: inherit;
-  padding: 5px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  background: var(--bg);
-  color: var(--fg);
-}
-
-/* ---- library tab ---- */
-.library { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.lib-toolbar {
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.chip {
-  background: var(--meter-bg);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 2px 8px;
-  font-size: 12px;
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-  max-width: 220px;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.chip button { border: none; background: none; padding: 0 2px; cursor: pointer; color: var(--muted); }
-.filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.filters input[type='search'] { flex: 1; min-width: 140px; }
-.filters .year, .rand-controls .year { width: 74px; }
-
-.lib-tablewrap { flex: 1; overflow: auto; min-height: 0; }
-.lib-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.lib-table th {
-  position: sticky;
-  top: 0;
-  background: var(--bg);
-  text-align: left;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--line);
-  cursor: pointer;
-  user-select: none;
-  white-space: nowrap;
-}
-.lib-table td {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--line);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 240px;
-}
-.lib-table tr:hover, .lib-table tr.sel { background: var(--sel); }
-.lib-table .num { text-align: right; font-variant-numeric: tabular-nums; }
-.lib-table .check { width: 24px; }
-.lib-table .ondev { text-align: center; color: var(--accent); }
-.lib-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 16px;
-  border-top: 1px solid var(--line);
-  gap: 10px;
-}
-
-.rand-panel { padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--meter-bg); }
-.rand-controls { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; }
-.rand-list { margin: 8px 0; padding-left: 18px; font-size: 13px; columns: 2; }
-.rand-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.rand-actions input { min-width: 160px; }
-
-/* ---- snapshots tab ---- */
-.snapshots { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.snap-save { display: flex; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
-.snap-save input { flex: 1; }
-.snap-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; }
-.snap-list li {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--line);
-  flex-wrap: wrap;
-}
-.snap-confirm { align-items: flex-start; }
-
-.empty-icon {
-  font-size: 56px;
-  opacity: 0.25;
-  line-height: 1;
-}
-/* A plugged-in-but-stuck iPod must not read as an empty dock. */
-.empty-icon.wedged,
-.empty-icon.unsupported {
-  opacity: 0.9;
-  color: var(--accent);
-}
-.empty-icon.mounting {
-  opacity: 0.5;
-  animation: pulse 1.4s ease-in-out infinite;
-}
-@keyframes pulse {
-  0%, 100% { opacity: 0.25; }
-  50% { opacity: 0.6; }
-}
-
-.detail {
-  max-width: 44ch;
-  text-wrap: pretty;
-}
-
-h1 { font-size: 20px; margin: 0; font-weight: 600; }
-p { margin: 0; }
-.muted { color: var(--muted); }
+/* ---- my iPod ---- */
+.ipod-view { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 
 header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 16px 20px 12px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.free { font-variant-numeric: tabular-nums; }
 
-.actions { display: flex; gap: 8px; }
-
-button {
-  font: inherit;
-  padding: 7px 14px;
-  border-radius: 7px;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--fg);
-  cursor: pointer;
-}
-button:hover:not(:disabled) { border-color: var(--muted); }
-button:disabled { opacity: 0.4; cursor: default; }
-button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-  font-weight: 500;
-}
-button.primary:hover:not(:disabled) { filter: brightness(1.08); }
-
-.meter { height: 4px; background: var(--meter-bg); }
+.meter { height: 3px; background: var(--line); flex-shrink: 0; }
 .meter-fill { height: 100%; background: var(--accent); transition: width 0.3s; }
 
 .banner {
-  padding: 10px 20px;
+  padding: 8px 16px;
   border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  font-size: 12px;
+  color: var(--fg-2);
+  flex-shrink: 0;
 }
-.banner.warn { background: var(--warn-bg); border-bottom-color: var(--warn-line); }
+.banner.warn { background: var(--warn-bg); border-bottom-color: var(--warn-line); color: var(--fg); }
 .banner.busy { color: var(--muted); }
-
 .banner.pending {
   background: var(--warn-bg);
   border-bottom-color: var(--warn-line);
+  color: var(--fg);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -281,55 +241,292 @@ button.primary:hover:not(:disabled) { filter: brightness(1.08); }
   flex-wrap: wrap;
 }
 .banner-actions { display: flex; gap: 6px; flex-shrink: 0; }
-button.small { padding: 4px 10px; font-size: 12px; }
-
-.free { font-variant-numeric: tabular-nums; }
 
 .pending-panel {
-  padding: 12px 20px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--line);
-  background: var(--meter-bg);
-  max-height: 34vh;
+  background: var(--surface);
+  max-height: 30vh;
   overflow-y: auto;
-  font-size: 13px;
+  flex-shrink: 0;
 }
-.pending-panel ul { list-style: none; margin: 8px 0; padding: 0; }
+.pending-panel ul { list-style: none; margin: 6px 0; padding: 0; }
 .pending-panel li {
   display: grid;
-  grid-template-columns: 1fr 180px 70px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 160px) 64px;
   gap: 12px;
-  padding: 4px 0;
+  padding: 3px 0;
 }
 .pending-panel .foot { margin-top: 4px; }
 
-.tracks {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  flex: 1;
-}
-
+.tracks { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
 .tracks li {
   display: grid;
-  grid-template-columns: 24px 1fr 200px 52px;
+  grid-template-columns: 22px minmax(0, 1fr) minmax(0, 200px) 48px;
   gap: 12px;
   align-items: center;
-  padding: 9px 20px;
+  padding: 0 16px;
+  min-height: var(--row-h);
   border-bottom: 1px solid var(--line);
-  cursor: default;
 }
-.tracks li:hover { background: var(--sel); }
-.tracks li.sel { background: var(--sel); }
+.tracks li:hover, .tracks li.sel { background: var(--sel); }
+.title, .artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.time { text-align: right; font-variant-numeric: tabular-nums; }
 
-.title, .artist {
+/* ---- library ----
+   container-type so the table sheds columns based on ITS width, not the
+   viewport's -- the pane is what has to fit, and viewport sniffing would be
+   wrong the moment this sits beside anything. */
+.library {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.lib-toolbar {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.lib-sources, .lib-filters { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+.chip {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 4px 3px 10px;
+  font-size: 12px;
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  max-width: 200px;
+  min-width: 0;
+}
+.chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip button {
+  border: none;
+  background: none;
+  padding: 0 4px;
+  min-height: 20px;
+  color: var(--muted);
+  border-radius: 999px;
+}
+.chip button:hover { background: var(--line); color: var(--fg); }
+
+/* The search field is the only element allowed to grow, and it is capped:
+   an uncapped flex:1 child is how a toolbar drags a window wide. */
+.lib-search { flex: 1 1 180px; min-width: 140px; max-width: 320px; }
+.year-range { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.year-range input { width: 68px; }
+
+/* ---- facet filter (replaces content-sized native <select>) ---- */
+.facet { position: relative; flex-shrink: 0; }
+.facet-btn {
+  border-color: var(--line-strong);
+  color: var(--fg-2);
+  max-width: 160px;
+}
+.facet-btn.active { border-color: var(--accent); color: var(--accent); background: var(--sel); }
+.facet-label { overflow: hidden; text-overflow: ellipsis; }
+.facet-count {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-radius: 999px;
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: 11px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.facet-caret { font-size: 9px; color: var(--muted); }
+
+/* Deliberate overlay: only rendered while open, so nothing inside is focusable
+   when closed (ui-craft overlay contract). position:fixed with JS-measured
+   left/top/maxHeight — CSS anchoring ran it off the right edge whenever the
+   button sat near the window edge, and CSS can't measure the room left. */
+.facet-pop {
+  position: fixed;
+  z-index: 20;
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-surface);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.facet-search { margin: 8px; flex-shrink: 0; }
+.facet-list { overflow-y: auto; flex: 1; min-height: 0; padding: 0 4px 4px; }
+.facet-none { padding: 8px; font-size: 12px; }
+.facet-opt {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: var(--r-control);
+  cursor: pointer;
+  font-size: 12px;
+}
+.facet-opt:hover { background: var(--hover); }
+.facet-opt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.facet-opt-count { font-size: 11px; font-variant-numeric: tabular-nums; }
+.facet-clear {
+  border: none;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* ---- library table ----
+   table-layout: fixed so column widths come from the header, not from the
+   longest cell. Without it one long album name sets the table's width and the
+   whole pane scrolls sideways. */
+.lib-tablewrap { flex: 1; min-height: 0; overflow: auto; }
+.lib-table { width: 100%; min-width: 360px; border-collapse: collapse; table-layout: fixed; }
+.lib-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  text-align: left;
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.th-btn {
+  border: none;
+  background: none;
+  border-radius: 0;
+  width: 100%;
+  justify-content: flex-start;
+  padding: 8px 10px;
+  min-height: 34px;
+  font-weight: 600;
+  font-size: 12px;
+  color: inherit;
+}
+.th-arrow { font-size: 8px; color: var(--accent); }
+.lib-table td {
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.time { text-align: right; font-variant-numeric: tabular-nums; }
+.lib-table tbody tr:hover, .lib-table tbody tr.sel { background: var(--sel); }
 
-@media (max-width: 640px) {
-  .tracks li { grid-template-columns: 24px 1fr 52px; }
-  .artist { display: none; }
+/* Explicit column widths -- the fix for "On iPod" being clipped off the edge. */
+.c-check { width: 34px; padding-left: 16px !important; }
+.c-title { width: auto; }
+.c-artist { width: 22%; }
+.c-album { width: 22%; }
+.c-year { width: 56px; }
+.c-time { width: 56px; text-align: right; font-variant-numeric: tabular-nums; }
+.c-size { width: 68px; text-align: right; font-variant-numeric: tabular-nums; }
+.c-ondev { width: 62px; text-align: center; color: var(--accent); }
+th.c-time .th-btn, th.c-size .th-btn { justify-content: flex-end; }
+th.c-ondev { padding: 8px 10px; text-align: center; }
+
+/* Shed columns as the pane narrows, cheapest information first, so the table
+   never demands a width it can't have. Title/Artist/On iPod are the job; Album
+   and Size are context. Without this the table forced its own horizontal
+   scrollbar and pushed the sort buttons off-screen. */
+@container (max-width: 900px) {
+  .c-album { display: none; }
+  .c-artist { width: 30%; }
+}
+@container (max-width: 700px) {
+  .c-size { display: none; }
+  .c-year { display: none; }
+}
+@container (max-width: 520px) {
+  .c-time { display: none; }
+  .c-artist { width: 40%; }
+}
+
+.lib-empty { padding: 32px 16px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+
+.lib-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+/* ---- randomizer ---- */
+.rand-panel {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  flex-shrink: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.rand-controls { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; }
+.rand-target { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rand-target input { width: 68px; }
+.rand-summary { margin: 8px 0 4px; font-size: 12px; }
+.rand-list {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font-size: 12px;
+  columns: 2;
+  column-gap: 24px;
+}
+@media (max-width: 640px) { .rand-list { columns: 1 } }
+.rand-item { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.rand-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.rand-spacer { flex: 1 1 0; min-width: 0; }
+.rand-name { flex: 0 1 180px; min-width: 120px; }
+
+/* ---- snapshots ---- */
+.snapshots { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.snap-save { display: flex; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+.snap-save input { flex: 1 1 auto; min-width: 0; max-width: 380px; }
+.snap-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
+.snap-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.snap-meta { min-width: 0; }
+.snap-name { font-weight: 600; overflow-wrap: anywhere; }
+.snap-sub { font-size: 12px; }
+.snap-confirm { align-items: flex-start; }
+
+/* ---- settings ---- */
+.settings { padding: 20px 16px; overflow-y: auto; flex: 1; min-height: 0; }
+.settings section { margin-bottom: 24px; max-width: 68ch; }
+.settings h2 { padding-bottom: 6px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+.detail-block { font-size: 12px; margin-bottom: 10px; max-width: 60ch; text-wrap: pretty; }
+.key-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.key-row input { flex: 1 1 200px; min-width: 140px; max-width: 360px; }
+.key-status { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.key-status.ok { color: var(--accent); }
+.small-note { font-size: 11px; margin-top: 8px; max-width: 60ch; }
+.mono {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }

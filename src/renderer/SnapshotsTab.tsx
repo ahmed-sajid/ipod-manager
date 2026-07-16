@@ -179,12 +179,13 @@ export default function SnapshotsTab({ active, deviceReady, writable, songCount,
         <ul className="snap-list">
           {snaps.map((s) => (
             <li key={s.id}>
-              <div>
-                <span className="title">{s.name}</span>
-                <span className="muted">
-                  {' '}
-                  · {s.songCount} songs · {fmtSize(s.totalBytes)} · saved {fmtDate(s.createdAt)}
-                </span>
+              <div className="snap-meta">
+                {/* overflow-wrap:anywhere in CSS: snapshot names are user input
+                    and may be one long unbroken string. */}
+                <div className="snap-name">{s.name}</div>
+                <div className="muted snap-sub">
+                  {s.songCount} songs · {fmtSize(s.totalBytes)} · saved {fmtDate(s.createdAt)}
+                </div>
               </div>
               <span className="banner-actions">
                 <button

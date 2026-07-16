@@ -61,8 +61,11 @@ const STATE_ICON: Record<string, string> = {
   'not-an-ipod': '?',
 };
 
-export default function App() {
-  const [tab, setTab] = useState<'ipod' | 'library' | 'snapshots' | 'settings'>('ipod');
+export type Tab = 'ipod' | 'library' | 'snapshots' | 'settings';
+
+/** `initialTab` exists so the UI harness can address each screen directly. */
+export default function App({ initialTab = 'ipod' }: { initialTab?: Tab } = {}) {
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [status, setStatus] = useState<UIStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());

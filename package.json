@@ -13,6 +13,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "icon": "python build/make-icon.py",
+    "harness": "vite --config vite.harness.config.ts",
     "dist": "npm run build && electron-builder --win",
     "dist:mac": "npm run build && electron-builder --mac"
   },
