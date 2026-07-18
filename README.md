@@ -121,6 +121,13 @@ that a modified write took.
 - **Snapshots** — save the current line-up under a name, switch between them.
   Applying diffs against the device: matching songs stay put, so switching
   between two 140-song snapshots that share 100 copies only moves the other 40.
+  **Portable:** export a snapshot to a small `.ipodsnap` file and import it on
+  another computer — songs re-resolve by artist/title (or size) against *that*
+  machine's library, so you can plan a line-up on a laptop with no music and
+  restore it on the desktop that has the files. Songs the target machine lacks
+  are named, not silently dropped.
+- **Auto-update** — Windows builds detect a newer release and reinstall in
+  place. Unsigned macOS can't self-install, so it points you to the download.
 - **Surprise me** — random fill under a song/MB budget, constrained by whatever
   filters are active.
 - **Fill in missing info** — one batched DeepSeek pass completes missing year /

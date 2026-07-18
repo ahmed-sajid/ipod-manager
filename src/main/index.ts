@@ -32,7 +32,15 @@ import { PLAYABLE } from './formats/itunessd';
 import { Store } from './store';
 import { LocalLibrary } from './library/local';
 import { enrichYears, sweepMetadata } from './library/enrich';
-import { captureSnapshot, planApply } from './library/snapshots';
+import {
+  captureSnapshot,
+  planApply,
+  serializeSnapshot,
+  parseSnapshotFile,
+  InvalidSnapshotFile,
+} from './library/snapshots';
+import { initUpdater, installUpdate, openReleasesPage } from './updater';
+import { readFile, writeFile } from 'node:fs/promises';
 
 let win: BrowserWindow | null = null;
 let current: Device | null = null;
@@ -776,11 +784,64 @@ ipcMain.handle('snapshots:delete', async (_e, id: string) => {
   return snapshotSummaries();
 });
 
+/** Export a snapshot to a portable .ipodsnap file (metadata only, a few KB). */
+ipcMain.handle('snapshots:export', async (_e, id: string) => {
+  const snap = store.data.snapshots.find((s) => s.id === id);
+  if (!snap) throw new Error('Snapshot not found.');
+  const safe = snap.name.replace(/[<>:"/\\|?*]/g, '').trim() || 'snapshot';
+  const res = await dialog.showSaveDialog(win!, {
+    title: 'Export snapshot',
+    defaultPath: `${safe}.ipodsnap`,
+    filters: [{ name: 'iPod Manager snapshot', extensions: ['ipodsnap'] }],
+  });
+  if (res.canceled || !res.filePath) return { saved: false };
+  await writeFile(res.filePath, serializeSnapshot(snap, Date.now()));
+  return { saved: true, path: res.filePath };
+});
+
+/** Import a .ipodsnap file exported on another machine. */
+ipcMain.handle('snapshots:import', async () => {
+  const res = await dialog.showOpenDialog(win!, {
+    title: 'Import snapshot',
+    properties: ['openFile'],
+    filters: [{ name: 'iPod Manager snapshot', extensions: ['ipodsnap', 'json'] }],
+  });
+  if (res.canceled || !res.filePaths.length) return { imported: false, summaries: snapshotSummaries() };
+
+  let text: string;
+  try {
+    text = await readFile(res.filePaths[0], 'utf8');
+  } catch {
+    throw new Error("Couldn't read that file.");
+  }
+
+  let snap;
+  try {
+    snap = parseSnapshotFile(text, Date.now());
+  } catch (e) {
+    if (e instanceof InvalidSnapshotFile) throw e;
+    throw new Error('That file could not be imported as a snapshot.');
+  }
+
+  store.data.snapshots.push(snap);
+  store.save();
+  return { imported: true, name: snap.name, songCount: snap.songs.length, summaries: snapshotSummaries() };
+});
+
+// ---------------------------------------------------------------------------
+// Auto-update
+// ---------------------------------------------------------------------------
+
+ipcMain.handle('update:install', async () => installUpdate());
+ipcMain.handle('update:open-releases', async () => openReleasesPage());
+
 ipcMain.handle('snapshots:plan', async (_e, id: string) => {
   if (!current) throw new Error('No iPod connected.');
   const snap = store.data.snapshots.find((s) => s.id === id);
   if (!snap) throw new Error('Snapshot not found.');
-  const plan = planApply(snap, await tracksFor(current));
+  // Pass the local library so songs re-resolve by identity -- this is what
+  // lets an imported snapshot restore on a machine with different file paths.
+  const plan = planApply(snap, await tracksFor(current), library.songs);
   return {
     keep: plan.keep.length,
     remove: plan.remove.length,
@@ -798,7 +859,7 @@ ipcMain.handle('snapshots:apply', async (_e, id: string) => {
   if (!snap) throw new Error('Snapshot not found.');
 
   return runExclusive(`applying "${snap.name}"`, async () => {
-    const plan = planApply(snap, await tracksFor(current!));
+    const plan = planApply(snap, await tracksFor(current!), library.songs);
 
     // Remove first: it frees the space the adds are about to need.
     if (plan.remove.length) {
@@ -918,6 +979,15 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+
+  // Check for a newer release shortly after launch (packaged builds only).
+  // Delayed so it never competes with first paint or the initial scan.
+  setTimeout(() => {
+    initUpdater(win, log, {
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+    });
+  }, 4000);
 });
 
 app.on('window-all-closed', () => {

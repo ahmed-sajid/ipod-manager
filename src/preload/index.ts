@@ -35,6 +35,12 @@ export interface UIProblem {
 
 export type UIStatus = UIDevice | UIEmpty | UIProblem;
 
+/** Auto-update UI state pushed from main. */
+export type UIUpdateStatus =
+  | { state: 'downloading'; version?: string; percent?: number }
+  | { state: 'ready'; version: string }
+  | { state: 'manual'; version: string; url: string };
+
 /** A song the user picked that didn't fit, still waiting for room. */
 export interface UIPendingSong {
   sourcePath: string;
@@ -131,6 +137,14 @@ const api = {
   saveSnapshotFromPaths: (name: string, paths: string[]): Promise<UISnapshot[]> =>
     ipcRenderer.invoke('snapshots:save-paths', name, paths),
   deleteSnapshot: (id: string): Promise<UISnapshot[]> => ipcRenderer.invoke('snapshots:delete', id),
+  exportSnapshot: (id: string): Promise<{ saved: boolean; path?: string }> =>
+    ipcRenderer.invoke('snapshots:export', id),
+  importSnapshot: (): Promise<{
+    imported: boolean;
+    name?: string;
+    songCount?: number;
+    summaries: UISnapshot[];
+  }> => ipcRenderer.invoke('snapshots:import'),
   planSnapshot: (id: string): Promise<UISnapshotPlan> => ipcRenderer.invoke('snapshots:plan', id),
   applySnapshot: (
     id: string,
@@ -168,6 +182,14 @@ const api = {
     ipcRenderer.on('library:busy', h);
     return () => ipcRenderer.removeListener('library:busy', h);
   },
+  // Auto-update
+  onUpdateStatus: (cb: (s: UIUpdateStatus) => void) => {
+    const h = (_e: unknown, s: UIUpdateStatus) => cb(s);
+    ipcRenderer.on('update:status', h);
+    return () => ipcRenderer.removeListener('update:status', h);
+  },
+  installUpdate: (): Promise<void> => ipcRenderer.invoke('update:install'),
+  openReleases: (): Promise<void> => ipcRenderer.invoke('update:open-releases'),
 };
 
 contextBridge.exposeInMainWorld('ipod', api);

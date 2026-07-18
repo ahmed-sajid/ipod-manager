@@ -289,6 +289,18 @@ header {
   color: var(--muted);
 }
 .quality-inline select { padding: 4px 6px; }
+.banner.update {
+  background: var(--accent);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.banner.update button.small { color: #fff; border-color: rgba(255, 255, 255, 0.5); }
+.banner.update button.primary { background: #fff; color: var(--accent); border-color: #fff; }
+
 .banner.pending {
   background: var(--warn-bg);
   border-bottom-color: var(--warn-line);

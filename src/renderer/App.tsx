@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { IpodApi, UIDevice, UIPending, UIStatus, UITrack } from '../preload';
+import type { IpodApi, UIDevice, UIPending, UIStatus, UITrack, UIUpdateStatus } from '../preload';
 import LibraryTab from './LibraryTab';
 import SnapshotsTab from './SnapshotsTab';
 import SettingsTab from './SettingsTab';
@@ -80,6 +80,7 @@ export default function App({ initialTab = 'ipod' }: { initialTab?: Tab } = {}) 
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState<UIPending | null>(null);
   const [showPending, setShowPending] = useState(false);
+  const [update, setUpdate] = useState<UIUpdateStatus | null>(null);
 
   const refreshPending = useCallback(async () => {
     const p = await window.ipod.getPending();
@@ -102,11 +103,13 @@ export default function App({ initialTab = 'ipod' }: { initialTab?: Tab } = {}) 
     // Work kicked off from the menu bar, not from a button in here.
     const offBusy = window.ipod.onBusy(setMenuBusy);
     const offPend = window.ipod.onPendingChanged(refreshPending);
+    const offUpd = window.ipod.onUpdateStatus(setUpdate);
     return () => {
       offDev();
       offProg();
       offBusy();
       offPend();
+      offUpd();
     };
   }, [refresh, refreshPending]);
 
@@ -445,6 +448,38 @@ export default function App({ initialTab = 'ipod' }: { initialTab?: Tab } = {}) 
 
   return (
     <div className="app">
+      {update && (
+        <div className="banner update">
+          {update.state === 'ready' && (
+            <>
+              <span>A new version{update.version ? ` (${update.version})` : ''} is ready to install.</span>
+              <span className="banner-actions">
+                <button className="primary small" onClick={() => window.ipod.installUpdate()}>
+                  Restart &amp; update
+                </button>
+                <button className="small" onClick={() => setUpdate(null)}>Later</button>
+              </span>
+            </>
+          )}
+          {update.state === 'downloading' && (
+            <span>
+              Downloading update{update.version ? ` ${update.version}` : ''}
+              {update.percent !== undefined ? ` — ${update.percent}%` : '…'}
+            </span>
+          )}
+          {update.state === 'manual' && (
+            <>
+              <span>A new version ({update.version}) is available.</span>
+              <span className="banner-actions">
+                <button className="primary small" onClick={() => window.ipod.openReleases()}>
+                  Download
+                </button>
+                <button className="small" onClick={() => setUpdate(null)}>Later</button>
+              </span>
+            </>
+          )}
+        </div>
+      )}
       <nav className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'ipod'} className={tab === 'ipod' ? 'active' : ''}
           onClick={() => setTab('ipod')}>

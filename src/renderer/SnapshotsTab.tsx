@@ -58,6 +58,31 @@ export default function SnapshotsTab({ active, deviceReady, writable, songCount,
     }
   };
 
+  const exportSnap = async (snap: UISnapshot) => {
+    try {
+      const r = await window.ipod.exportSnapshot(snap.id);
+      if (r.saved) {
+        setNotice(
+          `Exported "${snap.name}". Copy that file to the computer with your music, then Import it there.`,
+        );
+      }
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const importSnap = async () => {
+    try {
+      const r = await window.ipod.importSnapshot();
+      if (r.imported) {
+        setSnaps(r.summaries);
+        setNotice(`Imported "${r.name}" (${r.songCount} songs). Apply it to load those songs onto your iPod.`);
+      }
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   // Prewarm: hovering Apply computes the diff before the click, so the
   // confirmation appears instantly. Plans age out fast -- a stale diff
   // against a changed device must never be shown.
@@ -95,7 +120,10 @@ export default function SnapshotsTab({ active, deviceReady, writable, songCount,
     try {
       const r = await window.ipod.applySnapshot(confirming.snap.id);
       let msg = `"${confirming.snap.name}" applied: ${r.kept} kept, ${r.removed} removed, ${r.added} added.`;
-      if (r.missing.length) msg += ` ${r.missing.length} couldn't be found in your music folders.`;
+      if (r.missing.length) {
+        msg += ` ${r.missing.length} song${r.missing.length === 1 ? " isn't" : "s aren't"} on this computer — ` +
+          `download them into your music folders (Library tab), or move this snapshot to the computer that has the songs.`;
+      }
       setNotice(msg);
       setConfirming(null);
       onDeviceChanged();
@@ -128,6 +156,9 @@ export default function SnapshotsTab({ active, deviceReady, writable, songCount,
           title={deviceReady ? '' : 'Plug in your iPod first'}
         >
           Save current iPod ({songCount} songs)
+        </button>
+        <button className="small" onClick={importSnap} disabled={busy} title="Import a snapshot exported from another computer">
+          Import…
         </button>
       </div>
 
@@ -197,6 +228,9 @@ export default function SnapshotsTab({ active, deviceReady, writable, songCount,
                   title={deviceReady ? '' : 'Plug in your iPod first'}
                 >
                   Apply
+                </button>
+                <button className="small" onClick={() => exportSnap(s)} disabled={busy} title="Save this snapshot as a file to move to another computer">
+                  Export
                 </button>
                 <button className="small" onClick={() => del(s)} disabled={busy}>
                   Delete

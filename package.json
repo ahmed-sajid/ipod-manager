@@ -1,6 +1,6 @@
 {
   "name": "ipod-manager",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Put music on your iPod without iTunes",
   "main": "out/main/index.js",
   "private": true,
@@ -62,6 +62,7 @@
     ]
   },
   "dependencies": {
+    "electron-updater": "^6.8.9",
     "ffmpeg-static": "^5.3.0",
     "ffprobe-static": "^3.1.0",
     "music-metadata": "^10.0.0"
