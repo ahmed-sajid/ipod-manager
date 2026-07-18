@@ -238,7 +238,57 @@ header {
   flex-shrink: 0;
 }
 .banner.warn { background: var(--warn-bg); border-bottom-color: var(--warn-line); color: var(--fg); }
-.banner.busy { color: var(--muted); }
+.banner.busy { color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
+.busy-line { display: flex; align-items: center; gap: 8px; }
+.busy-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.busy-text strong { color: var(--fg); font-variant-numeric: tabular-nums; }
+.busy-spinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.busy-bar {
+  height: 4px;
+  background: var(--meter-bg);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.busy-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.15s linear;
+}
+
+/* Global operation indicator, under the tab bar, visible on every tab. */
+.op-indicator {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--meter-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.op-line { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.op-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.op-text strong { color: var(--accent); font-variant-numeric: tabular-nums; }
+.op-bar { height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.op-bar-fill { height: 100%; background: var(--accent); transition: width 0.15s linear; }
+
+.footer-actions { display: flex; align-items: center; gap: 10px; }
+.quality-inline {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.quality-inline select { padding: 4px 6px; }
 .banner.pending {
   background: var(--warn-bg);
   border-bottom-color: var(--warn-line);
@@ -268,6 +318,15 @@ header {
 }
 .pending-panel .foot { margin-top: 4px; }
 
+.tracks-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  flex-shrink: 0;
+}
 .tracks { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; }
 .tracks li {
   display: grid;
@@ -549,6 +608,21 @@ th.c-ondev { padding: 8px 10px; text-align: center; }
 .key-status { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .key-status.ok { color: var(--accent); }
 .small-note { font-size: 11px; margin-top: 8px; max-width: 60ch; }
+
+.quality-picker { display: flex; flex-direction: column; gap: 6px; }
+.quality-picker .q {
+  display: grid;
+  grid-template-columns: auto 150px 1fr;
+  gap: 10px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.quality-picker .q.sel { border-color: var(--accent); background: var(--sel); }
+.quality-picker .q-label { font-weight: 500; }
+.quality-picker .q-hint { font-size: 12px; }
 .mono {
   font-family: ui-monospace, Consolas, monospace;
   font-size: 11px;

@@ -96,6 +96,10 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
 
   const [sortKey, setSortKey] = useState<SortKey>('artist');
   const [sortAsc, setSortAsc] = useState(true);
+  // Collapse duplicate songs by default -- a raw Downloads folder is full of them.
+  const [hideDupes, setHideDupes] = useState(true);
+  // Per-add compression, seeded from the saved setting so it's visible HERE.
+  const [quality, setQuality] = useState<'off' | 192 | 160 | 128>('off');
 
   // Randomizer
   const [randOpen, setRandOpen] = useState(false);
@@ -105,12 +109,17 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
   const [snapName, setSnapName] = useState('');
 
   const load = useCallback(async () => {
-    const [src, lib] = await Promise.all([window.ipod.getSources(), window.ipod.getLibrary()]);
+    const [src, lib, settings] = await Promise.all([
+      window.ipod.getSources(),
+      window.ipod.getLibrary(),
+      window.ipod.getSettings(),
+    ]);
     setSources(src);
     setSongs(lib.songs);
     setFacets(lib.facets);
     setEnrichable(lib.enrichable);
     setEnrichMode(lib.enrichMode);
+    setQuality(settings.compression);
   }, []);
 
   useEffect(() => {
@@ -187,7 +196,35 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
     // A random pick takes over the table: it IS the result view. Showing the
     // picks in a separate preview list duplicated the table and stole the
     // space the table needed.
-    const base = randPicked ?? constrained;
+    let base = randPicked ?? constrained;
+
+    // Collapse duplicate songs to one row each. A messy Downloads folder holds
+    // the same track many times (different encodes); showing all six is noise,
+    // and adding them just makes the pipeline skip five as duplicates anyway.
+    // Keep the LARGEST copy -- it's the best-quality source, and the compressor
+    // can shrink it on the way to the iPod. Untagged files (no key) are never
+    // collapsed: we can't prove two "Track 01"s are the same song.
+    if (hideDupes) {
+      const byKey = new Map<string, (typeof base)[number]>();
+      const kept: typeof base = [];
+      for (const s of base) {
+        if (!s.key) {
+          kept.push(s);
+          continue;
+        }
+        const prev = byKey.get(s.key);
+        if (!prev) {
+          byKey.set(s.key, s);
+          kept.push(s);
+        } else if (s.sizeBytes > prev.sizeBytes) {
+          // Replace the representative with the bigger (better) copy in place.
+          kept[kept.indexOf(prev)] = s;
+          byKey.set(s.key, s);
+        }
+      }
+      base = kept;
+    }
+
     const q = deferredSearch.trim().toLowerCase();
     const searched = q
       ? base.filter((s) => [s.title, s.artist, s.album].some((v) => v?.toLowerCase().includes(q)))
@@ -202,7 +239,20 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
       if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * dir;
       return String(av).localeCompare(String(bv), undefined, { sensitivity: 'base' }) * dir;
     });
-  }, [constrained, randPicked, deferredSearch, sortKey, sortAsc]);
+  }, [constrained, randPicked, deferredSearch, sortKey, sortAsc, hideDupes]);
+
+  // How many rows the dedupe is hiding, for an honest count.
+  const dupeCount = useMemo(() => {
+    if (!hideDupes) return 0;
+    const seen = new Set<string>();
+    let dupes = 0;
+    for (const s of constrained) {
+      if (!s.key) continue;
+      if (seen.has(s.key)) dupes++;
+      else seen.add(s.key);
+    }
+    return dupes;
+  }, [constrained, hideDupes]);
 
   /**
    * Windowing state.
@@ -317,8 +367,19 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
     setBusy(true);
     setNotice(null);
     try {
-      const r = await window.ipod.addPaths([...selected]);
-      setNotice(`${r.added.length} added, ${r.skipped.length} skipped.`);
+      const r = (await window.ipod.addPaths([...selected], quality)) as {
+        added: unknown[];
+        skipped: { code: string }[];
+      };
+      const dupes = r.skipped.filter((s) => s.code === 'duplicate').length;
+      const nospace = r.skipped.filter((s) => s.code === 'no-space').length;
+      const other = r.skipped.length - dupes - nospace;
+      let msg = `Added ${r.added.length} song${r.added.length === 1 ? '' : 's'}.`;
+      if (dupes)
+        msg += ` Skipped ${dupes} duplicate${dupes === 1 ? '' : 's'} (same song already added).`;
+      if (nospace) msg += ` ${nospace} didn't fit — they're waiting under My iPod.`;
+      if (other) msg += ` ${other} couldn't be read.`;
+      setNotice(msg);
       setSelected(new Set());
       onDeviceChanged();
       await load();
@@ -494,6 +555,14 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
             </button>
           )}
           <button
+            className={hideDupes ? 'ghost active' : 'ghost'}
+            onClick={() => setHideDupes((v) => !v)}
+            aria-pressed={hideDupes}
+            title="Collapse repeated songs (same artist + title) to one row"
+          >
+            {hideDupes ? 'Duplicates hidden' : 'Show duplicates'}
+          </button>
+          <button
             className={randOpen ? 'ghost active rand-toggle' : 'ghost rand-toggle'}
             onClick={() => setRandOpen((v) => !v)}
             aria-expanded={randOpen}
@@ -622,16 +691,33 @@ export default function LibraryTab({ active, deviceReady, freeBytes, onDeviceCha
           {randPicked
             ? `${visible.length.toLocaleString()} picked at random from ${constrained.length.toLocaleString()}`
             : `${visible.length.toLocaleString()} of ${songs.length.toLocaleString()} songs`}
+          {dupeCount > 0 && ` · ${dupeCount.toLocaleString()} duplicates hidden`}
           {selected.size > 0 && ` · ${selected.size} selected (${fmtSize(selectedBytes)})`}
         </span>
-        <button
-          className="primary"
-          onClick={addSelected}
-          disabled={!deviceReady || busy || selected.size === 0}
-          title={deviceReady ? '' : 'Plug in your iPod first'}
-        >
-          Add to iPod{selected.size > 0 ? ` (${selected.size})` : ''}
-        </button>
+        <div className="footer-actions">
+          <label className="quality-inline" title="Shrink songs as they're copied. High keeps most untouched; lower fits more.">
+            Quality:
+            <select
+              value={String(quality)}
+              onChange={(e) =>
+                setQuality(e.target.value === 'off' ? 'off' : (Number(e.target.value) as 192 | 160 | 128))
+              }
+            >
+              <option value="off">Original</option>
+              <option value="192">High (~190k)</option>
+              <option value="160">Balanced (~165k)</option>
+              <option value="128">Space saver (~130k)</option>
+            </select>
+          </label>
+          <button
+            className="primary"
+            onClick={addSelected}
+            disabled={!deviceReady || busy || selected.size === 0}
+            title={deviceReady ? '' : 'Plug in your iPod first'}
+          >
+            Add to iPod{selected.size > 0 ? ` (${selected.size})` : ''}
+          </button>
+        </div>
       </div>
     </div>
   );

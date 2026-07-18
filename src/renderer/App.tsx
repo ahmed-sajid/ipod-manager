@@ -142,6 +142,31 @@ export default function App({ initialTab = 'ipod' }: { initialTab?: Tab } = {}) 
     }
   };
 
+  const emptyIpod = async () => {
+    const dev = status?.kind === 'ready' ? status : null;
+    if (!dev?.tracks.length) return;
+    if (
+      !window.confirm(
+        `Remove all ${dev.tracks.length} songs from your iPod?\n\n` +
+          `This clears the device so you can add a fresh set. Your original files and any ` +
+          `snapshots aren't touched — you can re-add or apply a snapshot afterwards.`,
+      )
+    )
+      return;
+    setBusy('Emptying your iPod…');
+    setNotice(null);
+    try {
+      await window.ipod.removeSongs(dev.tracks.map((t) => t.devicePath));
+      setSelected(new Set());
+      await refresh();
+      setNotice('iPod emptied. Add songs or apply a snapshot to fill it back up.');
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const remove = async () => {
     if (!selected.size) return;
     setBusy('Removing…');
@@ -160,6 +185,36 @@ export default function App({ initialTab = 'ipod' }: { initialTab?: Tab } = {}) 
     try {
       const r = await window.ipod.backup();
       if (r.copied) setNotice(`Saved ${r.copied} songs to ${r.dest}`);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const compressIpod = async () => {
+    const s = await window.ipod.getSettings();
+    const level = s.compression === 'off' ? 160 : s.compression;
+    if (
+      !window.confirm(
+        `Shrink the songs already on your iPod to ${level} kbps and remove album art?\n\n` +
+          `This makes room for more songs. It only changes the copies on the iPod — your ` +
+          `original files aren't touched. It can't be undone on the device (re-add from your ` +
+          `library to restore full quality).`,
+      )
+    )
+      return;
+    setBusy('Compressing songs on your iPod…');
+    setNotice(null);
+    try {
+      const r = await window.ipod.compressDevice(level);
+      const mb = Math.round(r.freedBytes / 1e6);
+      setNotice(
+        r.shrunk
+          ? `Compressed ${r.shrunk} of ${r.processed} songs and freed ${mb} MB. There's now room for more.`
+          : `Nothing to shrink — these songs are already compact.`,
+      );
+      await refresh();
     } catch (e) {
       setNotice(e instanceof Error ? e.message : String(e));
     } finally {
@@ -236,8 +291,22 @@ export default function App({ initialTab = 'ipod' }: { initialTab?: Tab } = {}) 
           <button onClick={backup} disabled={!!busy || !device.tracks.length}>
             Save a copy
           </button>
+          <button
+            onClick={compressIpod}
+            disabled={!!busy || !device.writable || !device.tracks.length}
+            title="Shrink the songs already on your iPod to make room for more"
+          >
+            Compress iPod
+          </button>
           <button onClick={remove} disabled={!!busy || !selected.size || !device.writable}>
             Remove{selected.size ? ` (${selected.size})` : ''}
+          </button>
+          <button
+            onClick={emptyIpod}
+            disabled={!!busy || !device.writable || !device.tracks.length}
+            title="Remove every song, to start fresh"
+          >
+            Empty iPod
           </button>
           <button className="primary" onClick={add} disabled={!!busy || !device.writable}>
             Add Songs
@@ -313,14 +382,6 @@ export default function App({ initialTab = 'ipod' }: { initialTab?: Tab } = {}) 
         </div>
       )}
 
-      {(busy || menuBusy) && (
-        <div className="banner busy" role="status">
-          {busy ?? menuBusy}
-          {busy && progress && progress.total > 1 &&
-            ` ${progress.done}/${progress.total} · ${progress.name}`}
-        </div>
-      )}
-
       {device.tracks.length === 0 ? (
         <div className="center grow">
           <p className="muted">This iPod is empty.</p>
@@ -331,7 +392,29 @@ export default function App({ initialTab = 'ipod' }: { initialTab?: Tab } = {}) 
           )}
         </div>
       ) : (
-        <ul className="tracks">
+        <>
+          <div className="tracks-head">
+            <input
+              type="checkbox"
+              checked={selected.size === device.tracks.length && device.tracks.length > 0}
+              ref={(el) => {
+                // Indeterminate when some (not all) are selected -- a clearer
+                // signal than an empty box when a partial selection exists.
+                if (el) el.indeterminate = selected.size > 0 && selected.size < device.tracks.length;
+              }}
+              onChange={(e) =>
+                setSelected(
+                  e.target.checked ? new Set(device.tracks.map((t) => t.devicePath)) : new Set(),
+                )
+              }
+              disabled={!device.writable}
+              aria-label="Select all songs"
+            />
+            <span className="muted">
+              {selected.size ? `${selected.size} selected` : 'Select all'}
+            </span>
+          </div>
+          <ul className="tracks">
           {device.tracks.map((t) => (
             <li
               key={t.devicePath}
@@ -351,7 +434,8 @@ export default function App({ initialTab = 'ipod' }: { initialTab?: Tab } = {}) 
               <span className="time muted">{fmtTime(t.durationSec)}</span>
             </li>
           ))}
-        </ul>
+          </ul>
+        </>
       )}
     </div>
   );
@@ -379,6 +463,44 @@ export default function App({ initialTab = 'ipod' }: { initialTab?: Tab } = {}) 
           Settings
         </button>
       </nav>
+
+      {/* Global operation indicator. Lives here, not inside a tab, so an add
+          started from the Library tab is visible while you're still on it --
+          the whole point of "can't tell if it's working". Driven purely by the
+          main process (library:busy + library:progress), so any operation from
+          any tab drives the same bar. */}
+      {(busy || menuBusy) && (
+        <div className="op-indicator" role="status" aria-live="polite">
+          <div className="op-line">
+            <span className="busy-spinner" aria-hidden />
+            <span className="op-text">
+              {busy ?? menuBusy}
+              {progress && progress.total > 1 && (
+                <>
+                  {' '}
+                  <strong>
+                    {progress.done}/{progress.total}
+                  </strong>
+                  {progress.name && <span className="muted"> · {progress.name}</span>}
+                </>
+              )}
+            </span>
+          </div>
+          {progress && progress.total > 1 && (
+            <div
+              className="op-bar"
+              role="progressbar"
+              aria-valuenow={progress.done}
+              aria-valuemax={progress.total}
+            >
+              <div
+                className="op-bar-fill"
+                style={{ width: `${Math.round((progress.done / progress.total) * 100)}%` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
       {/* Panes stay mounted and are hidden with CSS: switching tabs preserves
           scroll position, selection and loaded data instead of refetching and
           rebuilding the DOM every time. */}

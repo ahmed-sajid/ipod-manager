@@ -5,11 +5,37 @@
  */
 import { useEffect, useState } from 'react';
 
+type Quality = 'off' | 192 | 160 | 128;
+
+const QUALITY_OPTIONS: { value: Quality; label: string; hint: string }[] = [
+  {
+    value: 'off',
+    label: 'Original quality',
+    hint: 'Only strips album art (invisible on the Shuffle). No audio change at all.',
+  },
+  {
+    value: 192,
+    label: 'High — ~190 kbps VBR',
+    hint: 'Recommended. Most songs are already at or below this, so they are copied untouched — only bigger files shrink. Effectively no quality loss.',
+  },
+  {
+    value: 160,
+    label: 'Balanced — ~165 kbps VBR',
+    hint: 'Transparent through earbuds. Re-encodes higher-bitrate songs; good quality with more room.',
+  },
+  {
+    value: 128,
+    label: 'Space saver — ~130 kbps VBR',
+    hint: 'Fits the most songs, but re-encoding already-compressed music to this can be audible on good earbuds.',
+  },
+];
+
 export default function SettingsTab({ active }: { active: boolean }) {
   const [keySet, setKeySet] = useState(false);
   const [encryptionAvailable, setEncryptionAvailable] = useState(true);
   const [logPath, setLogPath] = useState('');
   const [draft, setDraft] = useState('');
+  const [compression, setCompression] = useState<Quality>('off');
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -18,8 +44,19 @@ export default function SettingsTab({ active }: { active: boolean }) {
       setKeySet(s.deepseekKeySet);
       setEncryptionAvailable(s.encryptionAvailable);
       setLogPath(s.logPath);
+      setCompression(s.compression);
     });
   }, [active]);
+
+  const changeCompression = async (level: Quality) => {
+    setCompression(level);
+    await window.ipod.setCompression(level);
+    setNotice(
+      level === 'off'
+        ? 'Songs will be added at their original quality (art still stripped).'
+        : `New songs will be shrunk to ${level} kbps as they're added.`,
+    );
+  };
 
   const save = async () => {
     if (!draft.trim()) return;
@@ -42,6 +79,35 @@ export default function SettingsTab({ active }: { active: boolean }) {
           {notice}
         </div>
       )}
+
+      <section>
+        <h2>Fit more songs</h2>
+        <h3>Compress songs as they're added</h3>
+        <p className="muted detail-block">
+          Your iPod holds far more songs at a lower bitrate. This shrinks the <em>copy</em> going
+          onto the device — your original files are never changed. Album art is always removed
+          (the Shuffle has no screen to show it), and songs already below the setting are left
+          alone rather than made worse.
+        </p>
+        <div className="quality-picker">
+          {QUALITY_OPTIONS.map((o) => (
+            <label key={String(o.value)} className={compression === o.value ? 'q sel' : 'q'}>
+              <input
+                type="radio"
+                name="quality"
+                checked={compression === o.value}
+                onChange={() => changeCompression(o.value)}
+              />
+              <span className="q-label">{o.label}</span>
+              <span className="q-hint muted">{o.hint}</span>
+            </label>
+          ))}
+        </div>
+        <p className="muted small-note">
+          To shrink the songs <strong>already on</strong> your iPod, use “Compress iPod” on the My
+          iPod tab.
+        </p>
+      </section>
 
       <section>
         <h2>Advanced</h2>

@@ -20,6 +20,24 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+/**
+ * Should a click at `target` keep the popover open?
+ *
+ * True when the click is inside the trigger OR the popover. The popover is
+ * portaled to <body>, so BOTH must be checked -- checking only the trigger
+ * (its DOM subtree) treats every option click as "outside" and dismisses the
+ * menu before the option registers. Exported so that contract is tested
+ * directly, without a full DOM render.
+ */
+export function clickIsInside(
+  target: Node | null,
+  trigger: { contains(n: Node | null): boolean } | null,
+  popover: { contains(n: Node | null): boolean } | null,
+): boolean {
+  if (!target) return false;
+  return !!trigger?.contains(target) || !!popover?.contains(target);
+}
+
 interface Props {
   label: string;
   /** Every value present in the data, in display order. */
@@ -37,6 +55,11 @@ export default function FacetFilter({ label, options, selected, onChange, counts
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  // The popover is portaled to <body>, OUTSIDE wrapRef's subtree. The
+  // outside-click guard must know about it too, or clicking any option counts
+  // as "outside", closes the popover on mousedown, and the checkbox's click
+  // never registers -- the menu appears to dismiss itself the instant you pick.
+  const popRef = useRef<HTMLDivElement>(null);
   const listId = useId();
 
   /**
@@ -78,7 +101,7 @@ export default function FacetFilter({ label, options, selected, onChange, counts
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+      if (!clickIsInside(e.target as Node, wrapRef.current, popRef.current)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -159,6 +182,7 @@ export default function FacetFilter({ label, options, selected, onChange, counts
 
       {open && box && createPortal(
         <div
+          ref={popRef}
           className="facet-pop"
           id={listId}
           role="dialog"

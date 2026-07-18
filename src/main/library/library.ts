@@ -26,6 +26,13 @@ import { basename, extname, join } from 'node:path';
 import { parseFile } from 'music-metadata';
 import { buildSD, fileTypeForPath, PLAYABLE, SDEntry } from '../formats/itunessd';
 import { Device, CONTROL_DIR } from '../device/detect';
+import {
+  cleanup as transcodeCleanup,
+  estimateSize,
+  probe,
+  transcodeForDevice,
+  type Quality,
+} from './transcode';
 
 export interface Track {
   /** Device path, e.g. /iPod_Control/Music/F00/XRYP.m4a */
@@ -53,6 +60,10 @@ export interface Tags {
   artist?: string;
   album?: string;
   durationSec?: number;
+  /** Audio bitrate in kbps, for the compressor's cap-downward decision. */
+  bitrateKbps?: number;
+  /** Whether an embedded cover is present -- stripping it is free space. */
+  hasCover?: boolean;
 }
 
 /**
@@ -80,6 +91,10 @@ async function readTags(file: string): Promise<Tags> {
       artist: md.common.artist,
       album: md.common.album,
       durationSec: md.format.duration,
+      // Grab these here so the compressor never needs a separate ffprobe spawn
+      // (~72ms/song). music-metadata already has them from this one parse.
+      bitrateKbps: md.format.bitrate ? Math.round(md.format.bitrate / 1000) : undefined,
+      hasCover: (md.common.picture?.length ?? 0) > 0,
     };
     tagCache.set(file, { size: st.size, mtimeMs: st.mtimeMs, tags });
     return tags;
@@ -335,9 +350,15 @@ export interface FitPlan {
  * file up to a cluster. So it errs toward pessimism -- being told "5 didn't
  * fit" after the fact is exactly the surprise this exists to prevent.
  *
- * Cheap: statSync only, no audio is read.
+ * Cheap by default (statSync only). Pass `sizeOf` to use compressed-size
+ * estimates instead, so the "won't fit" warning reflects the chosen quality
+ * rather than raw download sizes.
  */
-export function planFit(files: string[], freeBytes: number): FitPlan {
+export function planFit(
+  files: string[],
+  freeBytes: number,
+  sizeOf?: (path: string) => number,
+): FitPlan {
   const usable = Math.max(0, freeBytes - SPACE_RESERVE_BYTES);
   const fits: string[] = [];
   const overflow: { path: string; sizeBytes: number }[] = [];
@@ -347,7 +368,7 @@ export function planFit(files: string[], freeBytes: number): FitPlan {
   for (const f of files) {
     let size: number;
     try {
-      size = statSync(f).size;
+      size = sizeOf ? sizeOf(f) : statSync(f).size;
     } catch {
       continue; // unreadable; addTracks will report it properly
     }
@@ -370,11 +391,36 @@ export function planFit(files: string[], freeBytes: number): FitPlan {
   };
 }
 
+/**
+ * Estimate each file's on-device size at a given quality, reading tags (cached)
+ * for duration + bitrate. Also warms the tag cache, so the add that follows is
+ * faster. Returns a path -> estimated-bytes map.
+ */
+export async function estimateSizes(
+  files: string[],
+  quality: Quality,
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (const f of files) {
+    let cur: number;
+    try {
+      cur = statSync(f).size;
+    } catch {
+      continue;
+    }
+    const tags = await readTags(f);
+    out.set(f, estimateSize(cur, tags.durationSec ?? 0, tags.bitrateKbps ?? 0, quality));
+  }
+  return out;
+}
+
 export async function addTracks(
   device: Device,
   files: string[],
   onProgress?: (p: AddProgress) => void,
   known?: Track[],
+  /** Compression ceiling. 'off' still strips art; a number also caps bitrate. */
+  compression: Quality = 'off',
 ): Promise<AddResult> {
   if (!device.writable) {
     throw new LibraryError(device.reason ?? 'This iPod cannot be written to.');
@@ -461,13 +507,39 @@ export async function addTracks(
       continue;
     }
 
+    // Compress BEFORE the space check -- the point is a smaller on-device copy,
+    // so space is measured on the compressed file. Originals are never touched;
+    // this writes a temp file we copy from. Even at 'off' it strips useless
+    // cover art (free space, no audio cost) and returns the original path
+    // untouched when nothing would shrink.
+    //
+    // Pass the bitrate/cover we already parsed for tags, so transcode never
+    // spawns its own ffprobe. When there's genuinely nothing to do (off + no
+    // art, or already below the ceiling + no art) transcodeForDevice returns
+    // instantly without touching ffmpeg -- the common case, and the reason a
+    // 240-song add no longer pays ~60s of pointless process spawns.
+    let toCopy = src;
+    let copySize = size;
+    try {
+      const t = await transcodeForDevice(src, compression, {
+        durationSec: tags.durationSec,
+        audioBitrateKbps: tags.bitrateKbps,
+        hasCover: tags.hasCover,
+      });
+      toCopy = t.path;
+      copySize = t.sizeBytes;
+    } catch (e) {
+      // ffmpeg failure must not drop the song -- copy the original as-is.
+      console.warn(`[transcode] ${basename(src)} not compressed:`, e);
+    }
+
     // Keep a small reserve: the index itself and FAT overhead need room, and
     // filling a FAT32 volume to the last byte is a good way to corrupt it.
-    if (size > free - SPACE_RESERVE_BYTES) {
+    if (copySize > free - SPACE_RESERVE_BYTES) {
       skipped.push({
         file: basename(src),
         sourcePath: src,
-        sizeBytes: size,
+        sizeBytes: copySize,
         code: 'no-space',
         reason: 'Not enough space left on the iPod.',
         // Carry the tags so the "waiting for space" list can show real names.
@@ -486,13 +558,14 @@ export async function addTracks(
 
     // File first, index second: an interruption orphans a file rather than
     // leaving the index pointing at nothing.
-    await copyFile(src, dest);
+    await copyFile(toCopy, dest);
 
     const devicePath = `/${CONTROL_DIR}/Music/${folder}/${name}`;
     entries.push({ path: devicePath, fileType: fileTypeForPath(devicePath) });
-    free -= size;
+    free -= copySize;
 
-    // Keep the index current so a later file in THIS batch matches against it.
+    // Index by SOURCE size: dedupe compares against future SOURCE files, which
+    // haven't been compressed yet.
     const sizeList = index.bySize.get(size);
     sizeList ? sizeList.push(dest) : index.bySize.set(size, [dest]);
     if (key) index.keys.add(key);
@@ -505,14 +578,86 @@ export async function addTracks(
       artist: tags.artist,
       album: tags.album,
       durationSec: tags.durationSec,
-      sizeBytes: size,
+      sizeBytes: copySize,
     });
   }
 
   await writeIndex(device, entries);
   device.tracks = entries;
+  await transcodeCleanup(); // remove the temp workspace
   onProgress?.({ done: files.length, total: files.length, name: '', freeBytes: free });
   return { added, skipped };
+}
+
+export interface CompressResult {
+  processed: number;
+  shrunk: number;
+  freedBytes: number;
+}
+
+/**
+ * Compress the songs already ON the device, in place, to reclaim space.
+ *
+ * For each track: strip its cover art and (if above the ceiling) re-encode its
+ * audio down, then overwrite the file. The iTunesSD entry references the path,
+ * which doesn't change, so the index needs no rewrite and the filetype byte
+ * stays valid (codec family is preserved).
+ *
+ * This is lossy on the DEVICE copy only -- source files are never involved.
+ * A song whose source is gone can still be recompressed here; the user is
+ * trading a bit of quality for room, which is the whole ask.
+ */
+export async function compressDevice(
+  device: Device,
+  quality: Quality,
+  onProgress?: (done: number, total: number, name: string) => void,
+): Promise<CompressResult> {
+  if (!device.writable) {
+    throw new LibraryError(device.reason ?? 'This iPod cannot be written to.');
+  }
+
+  const tracks = await listTracks(device);
+  let processed = 0;
+  let shrunk = 0;
+  let freedBytes = 0;
+
+  for (const t of tracks) {
+    onProgress?.(processed, tracks.length, t.title);
+    processed++;
+
+    const local = toLocalPath(device, t.devicePath);
+    let before: number;
+    try {
+      before = statSync(local).size;
+    } catch {
+      continue; // indexed but missing
+    }
+
+    try {
+      // Probe the device file for real bitrate/cover (we have no cached tags
+      // for arbitrary on-device paths). This is the explicit heavy op the user
+      // asked for, so one probe per song is acceptable.
+      const info = await probe(local);
+      const result = await transcodeForDevice(local, quality, info);
+      if (!result.shrunk || result.path === local) continue; // nothing to gain
+
+      if (result.sizeBytes < before) {
+        // Overwrite the device file with the smaller version. copyFile is
+        // atomic enough here: the index still points at this path either way,
+        // and a half-write would only affect this one song, recoverable by
+        // re-adding it.
+        await copyFile(result.path, local);
+        freedBytes += before - result.sizeBytes;
+        shrunk++;
+      }
+    } catch (e) {
+      console.warn(`[compress] ${t.title} skipped:`, e);
+    }
+  }
+
+  await transcodeCleanup();
+  onProgress?.(tracks.length, tracks.length, '');
+  return { processed, shrunk, freedBytes };
 }
 
 export interface DuplicateGroup {

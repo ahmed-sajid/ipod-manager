@@ -106,12 +106,23 @@ const api = {
   }> => ipcRenderer.invoke('local:get'),
   enrich: (): Promise<{ checked: number; filled: number }> => ipcRenderer.invoke('local:enrich'),
   // Settings
-  getSettings: (): Promise<{ deepseekKeySet: boolean; encryptionAvailable: boolean; logPath: string }> =>
-    ipcRenderer.invoke('settings:get'),
+  getSettings: (): Promise<{
+    deepseekKeySet: boolean;
+    encryptionAvailable: boolean;
+    logPath: string;
+    compression: 'off' | 192 | 160 | 128;
+  }> => ipcRenderer.invoke('settings:get'),
   setDeepseekKey: (key: string | null): Promise<{ deepseekKeySet: boolean }> =>
     ipcRenderer.invoke('settings:set-deepseek', key),
+  setCompression: (level: 'off' | 192 | 160 | 128): Promise<{ compression: 'off' | 192 | 160 | 128 }> =>
+    ipcRenderer.invoke('settings:set-compression', level),
+  compressDevice: (
+    level: 'off' | 192 | 160 | 128,
+  ): Promise<{ processed: number; shrunk: number; freedBytes: number }> =>
+    ipcRenderer.invoke('library:compress-device', level),
   showLogs: (): Promise<void> => ipcRenderer.invoke('settings:show-logs'),
-  addPaths: (paths: string[]) => ipcRenderer.invoke('local:add-paths', paths),
+  addPaths: (paths: string[], quality?: 'off' | 192 | 160 | 128) =>
+    ipcRenderer.invoke('local:add-paths', paths, quality),
   replaceWith: (paths: string[]) => ipcRenderer.invoke('library:replace-with', paths),
   // Snapshots
   listSnapshots: (): Promise<UISnapshot[]> => ipcRenderer.invoke('snapshots:list'),

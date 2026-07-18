@@ -41,9 +41,15 @@ export interface AppConfig {
    * only whether one is set.
    */
   deepseekKey?: string;
+  /**
+   * Compression ceiling for songs going onto the device: 'off', 192, 160, 128
+   * (kbps). 'off' still strips album art (useless on a screenless Shuffle);
+   * a number also caps audio bitrate downward. Never touches source files.
+   */
+  compression?: 'off' | 192 | 160 | 128;
 }
 
-const DEFAULTS: AppConfig = { sourceFolders: [], snapshots: [] };
+const DEFAULTS: AppConfig = { sourceFolders: [], snapshots: [], compression: 'off' };
 
 export class Store {
   readonly path: string;
@@ -59,6 +65,7 @@ export class Store {
           sourceFolders: Array.isArray(raw.sourceFolders) ? raw.sourceFolders : [],
           snapshots: Array.isArray(raw.snapshots) ? raw.snapshots : [],
           deepseekKey: typeof raw.deepseekKey === 'string' ? raw.deepseekKey : undefined,
+          compression: [192, 160, 128, 'off'].includes(raw.compression) ? raw.compression : 'off',
         };
       }
     } catch (e) {

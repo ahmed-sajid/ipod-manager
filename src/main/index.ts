@@ -15,6 +15,8 @@ import { Device } from './device/detect';
 import { currentStatus, Status } from './device/status';
 import {
   addTracks,
+  compressDevice,
+  estimateSizes,
   findDuplicates,
   listTracks,
   planFit,
@@ -23,7 +25,9 @@ import {
   SPACE_RESERVE_BYTES,
   Skipped,
   Track,
+  type FitPlan,
 } from './library/library';
+import type { Quality } from './library/transcode';
 import { PLAYABLE } from './formats/itunessd';
 import { Store } from './store';
 import { LocalLibrary } from './library/local';
@@ -379,17 +383,29 @@ ipcMain.handle('device:get', async () => {
 });
 
 /** Copy `files`, streaming progress, and remember anything that didn't fit. */
-async function runAdd(files: string[]) {
+async function runAdd(files: string[], quality?: Quality) {
+  const q = quality ?? store.data.compression ?? 'off';
   const known = await tracksFor(current!);
-  const sendProgress = throttled(150, (p: unknown) =>
+  // Drive the global indicator: this label shows on whatever tab you're on.
+  win?.webContents.send(
+    'library:busy',
+    q === 'off' ? 'Adding songs…' : `Adding songs (compressing to ${q}k)…`,
+  );
+  const sendProgress = throttled(120, (p: unknown) =>
     win?.webContents.send('library:progress', p),
   );
-  const result = await addTracks(
-    current!,
-    files,
-    (p) => sendProgress(p, p.done === p.total),
-    known,
-  );
+  let result;
+  try {
+    result = await addTracks(
+      current!,
+      files,
+      (p) => sendProgress(p, p.done === p.total),
+      known,
+      q,
+    );
+  } finally {
+    win?.webContents.send('library:busy', null);
+  }
 
   // Space failures become pending work; other skips are just reported.
   const didntFit = result.skipped.filter((s) => s.code === 'no-space');
@@ -411,27 +427,79 @@ ipcMain.handle('library:add', async () => {
 
   // We cannot constrain the OS file dialog -- it's Explorer's window, and we
   // only learn the selection after it closes. So check the moment it does,
-  // BEFORE copying, rather than reporting "5 didn't fit" at the end.
-  const plan = planFit(res.filePaths, current.freeBytes);
+  // BEFORE copying, rather than reporting "N didn't fit" at the end.
+  let quality = store.data.compression ?? 'off';
+
+  // Estimate at the CURRENT quality (also warms the tag cache for the add).
+  win?.webContents.send('library:busy', 'Checking sizes…');
+  let sizes = await estimateSizes(res.filePaths, quality);
+  win?.webContents.send('library:busy', null);
+  let plan = planFit(res.filePaths, current.freeBytes, (f) => sizes.get(f) ?? 0);
+
   if (plan.overflow.length > 0) {
-    const { response } = await dialog.showMessageBox(win!, {
-      type: 'warning',
-      message: `${plan.overflow.length} of ${res.filePaths.length} songs won't fit`,
-      detail:
-        `You picked ${fmtMB(plan.totalBytes)} of music, but your iPod only has ` +
-        `${fmtMB(current.freeBytes)} free.\n\n` +
-        `About ${plan.fits.length} will fit. The other ${plan.overflow.length} ` +
-        `need roughly ${fmtMB(plan.shortfallBytes)} more room.\n\n` +
-        `Songs that don't fit are kept in a waiting list, so you can make space ` +
-        `and add them without picking them again.`,
-      buttons: [`Add the ${plan.fits.length} that fit`, 'Cancel'],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    if (response !== 0) return { added: [], skipped: [] };
+    // The real lever for "fit more songs" is compression. If it isn't already
+    // on, offer it FIRST -- and compute whether 128 kbps would make everything
+    // fit, so the offer is concrete, not hopeful.
+    if (quality === 'off') {
+      // Pick the HIGHEST quality that makes everything fit -- prefer keeping
+      // songs untouched. Only drop toward 128 if the higher tiers can't fit.
+      const ladder: Quality[] = [192, 160, 128];
+      let chosen: { q: Quality; sizes: Map<string, number>; plan: FitPlan } | null = null;
+      let best: { q: Quality; sizes: Map<string, number>; plan: FitPlan } | null = null;
+      for (const q of ladder) {
+        const est = await estimateSizes(res.filePaths, q);
+        const p = planFit(res.filePaths, current.freeBytes, (f) => est.get(f) ?? 0);
+        best = { q, sizes: est, plan: p }; // remember the lowest tier tried
+        if (p.overflow.length === 0) {
+          chosen = best;
+          break;
+        }
+      }
+
+      const fitAll = !!chosen;
+      const use = chosen ?? best!; // if none fit fully, offer the most-fitting
+      const qLabel = use.q === 192 ? 'High (~190k)' : use.q === 160 ? 'Balanced (~165k)' : 'Space saver (~130k)';
+
+      const { response } = await dialog.showMessageBox(win!, {
+        type: 'question',
+        message: `Your ${res.filePaths.length} songs won't all fit`,
+        detail:
+          `They need about ${fmtMB(plan.totalBytes)}, but your iPod has ${fmtMB(current.freeBytes)} free.\n\n` +
+          (fitAll
+            ? `Compressing at "${qLabel}" makes ALL ${res.filePaths.length} fit — and most of your songs stay untouched at that setting. Album art is removed; your original files aren't changed.`
+            : `Even compressed, they won't all fit. "${qLabel}" fits about ${use.plan.fits.length} of them (vs ${plan.fits.length} at full size). The rest wait in a list. Your originals aren't changed.`),
+        buttons: [
+          fitAll ? `Compress & add all (${qLabel})` : `Compress & add ~${use.plan.fits.length}`,
+          `Add the ${plan.fits.length} that fit now`,
+          'Cancel',
+        ],
+        defaultId: 0,
+        cancelId: 2,
+      });
+      if (response === 2) return { added: [], skipped: [] };
+      if (response === 0) {
+        quality = use.q;
+        sizes = use.sizes;
+        plan = use.plan;
+      }
+    } else {
+      // Compression already on and still overflowing: just confirm the split.
+      const { response } = await dialog.showMessageBox(win!, {
+        type: 'warning',
+        message: `${plan.overflow.length} of ${res.filePaths.length} songs won't fit`,
+        detail:
+          `Even compressed to ${quality} kbps, they need more room than the ` +
+          `${fmtMB(current.freeBytes)} free.\n\nAbout ${plan.fits.length} will fit; the rest go ` +
+          `to a waiting list so you can make room and add them without re-picking.`,
+        buttons: [`Add the ${plan.fits.length} that fit`, 'Cancel'],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response !== 0) return { added: [], skipped: [] };
+    }
   }
 
-  return runExclusive('adding songs', () => runAdd(res.filePaths));
+  return runExclusive('adding songs', () => runAdd(res.filePaths, quality));
 });
 
 ipcMain.handle('pending:get', async () => {
@@ -492,7 +560,14 @@ ipcMain.handle('settings:get', async () => ({
   deepseekKeySet: !!getDeepseekKey(),
   encryptionAvailable: safeStorage.isEncryptionAvailable(),
   logPath: join(app.getPath('userData'), 'ipod-manager.log'),
+  compression: store.data.compression ?? 'off',
 }));
+
+ipcMain.handle('settings:set-compression', async (_e, level: Quality) => {
+  store.data.compression = level;
+  store.save();
+  return { compression: level };
+});
 
 ipcMain.handle('settings:set-deepseek', async (_e, key: string | null) => {
   if (!key?.trim()) {
@@ -640,9 +715,15 @@ ipcMain.handle('local:enrich', async () =>
 );
 
 /** Add specific local files to the iPod (from the Library tab or a snapshot). */
-ipcMain.handle('local:add-paths', async (_e, paths: string[]) => {
+ipcMain.handle('local:add-paths', async (_e, paths: string[], quality?: Quality) => {
   if (!current) throw new Error('No iPod connected.');
-  return runExclusive('adding songs', () => runAdd(paths));
+  // Remember the chosen quality as the new default, so the Library dropdown and
+  // Settings agree and the choice sticks.
+  if (quality !== undefined && quality !== store.data.compression) {
+    store.data.compression = quality;
+    store.save();
+  }
+  return runExclusive('adding songs', () => runAdd(paths, quality));
 });
 
 // ---------------------------------------------------------------------------
@@ -770,6 +851,26 @@ ipcMain.handle('library:remove', async (_e, devicePaths: string[]) => {
     withSpace(current!); // free space just changed; the pending view watches it
     win?.webContents.send('pending:changed');
     return { ok: true };
+  });
+});
+
+ipcMain.handle('library:compress-device', async (_e, level: Quality) => {
+  if (!current) throw new Error('No iPod connected.');
+  if (!current.writable) throw new Error(current.reason ?? 'This iPod is read-only.');
+  return runExclusive('compressing songs on the iPod', async () => {
+    const sendBusy = throttled(200, (m: string | null) => win?.webContents.send('library:busy', m));
+    let r = { processed: 0, shrunk: 0, freedBytes: 0 };
+    try {
+      r = await compressDevice(current!, level, (done, total, name) => {
+        if (name) sendBusy(`Compressing… ${done}/${total} · ${name}`);
+      });
+    } finally {
+      win?.webContents.send('library:busy', null);
+      withSpace(current!);
+      cachedTracks = null; // sizes changed
+      win?.webContents.send('device:changed');
+    }
+    return r;
   });
 });
 
