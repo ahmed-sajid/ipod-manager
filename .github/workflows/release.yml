@@ -1,0 +1,50 @@
+name: Release
+
+# Build installers for Windows and macOS on every version tag, and attach them
+# to a GitHub Release. The macOS runner IS a fresh Mac -- it's how we get a
+# build-verified .dmg without owning one.
+#
+# This file hardcodes no owner/repo: electron-builder infers them from the
+# checkout, and each repo publishes to its OWN Releases with its OWN built-in
+# GITHUB_TOKEN. So the identical file works on both mirrored accounts with no
+# cross-account secrets.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write # create the Release and upload assets
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20 # matches the Node that Electron 32 bundles
+          cache: npm
+
+      - run: npm ci
+
+      # typecheck + electron-vite build -> produces out/, which the bundle
+      # test then checks and which electron-builder packages.
+      - run: npm run build
+
+      - run: npx vitest run
+
+      - name: Package and publish installer
+        run: npx electron-builder --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # No signing certs in CI: build unsigned rather than fail hunting for
+          # an identity. Users get a SmartScreen / Gatekeeper prompt (see README).
+          CSC_IDENTITY_AUTO_DISCOVERY: false

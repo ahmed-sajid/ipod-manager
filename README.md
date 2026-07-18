@@ -7,6 +7,32 @@ can switch between. Nothing Apple-signed is involved at any point.
 
 ---
 
+## Download & install
+
+Grab the installer for your OS from the [**Releases**](../../releases) page:
+
+- **Windows** — `iPod Manager Setup <version>.exe`
+- **macOS** — `iPod Manager-<version>.dmg`
+
+The app is **not code-signed** (a signing certificate costs money for a free
+tool), so both systems will warn you the first time. This is expected — the
+warning is about the *absence of a paid signature*, not about the app itself.
+
+**Windows.** SmartScreen shows "Windows protected your PC." Click **More info →
+Run anyway**.
+
+**macOS.** Gatekeeper says the app "cannot be checked for malicious software."
+After dragging it to Applications, **right-click the app → Open** (not
+double-click) the first time, then confirm. Or, in Terminal:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/iPod Manager.app"
+```
+
+Prefer to trust nothing prebuilt? Build it yourself — see [Develop](#develop).
+
+---
+
 ## How this works at all
 
 An iPod Shuffle enumerates as **plain USB Mass Storage**
@@ -130,7 +156,7 @@ that a modified write took.
 ```bash
 npm install
 npm run dev        # hot reload
-npm test           # 89 tests
+npm test           # 105 tests
 npm run typecheck
 npm run dist       # Windows installer -> dist/
 ```
